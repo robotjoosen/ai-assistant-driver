@@ -1,13 +1,27 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 )
 
+// version is set at build time via -ldflags "-X main.version=vX.Y.Z" (see
+// .github/workflows/release.yml). It stays "dev" for unstamped local builds.
+var version = "dev"
+
 func main() {
+	// Must be checked before loadConfiguration: --version has to work even
+	// when required environment variables are missing, and must never start
+	// the server or connect to ESPHome.
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
+
 	cfg, err := loadConfiguration()
 	if err != nil {
 		slog.Error("setup failed", "error", err)
