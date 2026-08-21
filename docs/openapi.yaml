@@ -153,6 +153,73 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/volume:
+    post:
+      summary: Set absolute volume level
+      tags:
+        - Volume
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - level
+              properties:
+                level:
+                  type: number
+                  minimum: 0.0
+                  maximum: 1.0
+                  description: Volume level (0.0 to 1.0)
+      responses:
+        '200':
+          description: Volume set successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/volume/up:
+    post:
+      summary: Increase volume
+      tags:
+        - Volume
+      responses:
+        '200':
+          description: Volume increased
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/volume/down:
+    post:
+      summary: Decrease volume
+      tags:
+        - Volume
+      responses:
+        '200':
+          description: Volume decreased
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/tts/audio/{filename}:
     get:
       summary: Get TTS audio file

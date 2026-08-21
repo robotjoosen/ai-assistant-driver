@@ -90,6 +90,9 @@ func (s *Server) newMux() *http.ServeMux {
 	mux.HandleFunc("/api/tts", s.handleTTS)
 	mux.HandleFunc("/api/listen", s.handleListen)
 	mux.HandleFunc("/api/lights", s.handleLights)
+	mux.HandleFunc("/api/volume", s.handleVolume)
+	mux.HandleFunc("/api/volume/up", s.handleVolumeUp)
+	mux.HandleFunc("/api/volume/down", s.handleVolumeDown)
 
 	return mux
 }

@@ -462,6 +462,12 @@ func (c *Client) Commands() chan<- Command {
 	return c.commandChannel
 }
 
+func (c *Client) MediaPlayerKey() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mediaPlayerKey
+}
+
 func (c *Client) handleCommands() {
 	for {
 		select {
@@ -514,6 +520,12 @@ func (c *Client) processCommand(cmd Command) {
 		c.sendMediaPlayerCommand(cmd.Payload, api.MediaPlayerCommand(6))
 	case CommandVolumeDown:
 		c.sendMediaPlayerCommand(cmd.Payload, api.MediaPlayerCommand(7))
+	case CommandVolumeSet:
+		var payload VolumeSetPayload
+		if p, ok := cmd.Payload.(VolumeSetPayload); ok {
+			payload = p
+		}
+		c.sendMediaPlayerVolume(payload.Key, payload.Level)
 	}
 }
 
@@ -530,6 +542,17 @@ func (c *Client) sendMediaPlayerCommand(payload interface{}, command api.MediaPl
 
 	if err := c.esphomeClient.SendMediaPlayerCommand(mpPayload.Key, command); err != nil {
 		slog.Error("failed to send media player command", "error", err)
+	}
+}
+
+func (c *Client) sendMediaPlayerVolume(key uint32, volume float32) {
+	if key == 0 {
+		slog.Warn("media player key is 0, cannot send volume command")
+		return
+	}
+
+	if err := c.esphomeClient.SendMediaPlayerVolume(key, volume); err != nil {
+		slog.Error("failed to send media player volume", "error", err)
 	}
 }
 

@@ -434,6 +434,24 @@ func (c *ESPHomeClient) SendMediaPlayerCommand(key uint32, command api.MediaPlay
 	return nil
 }
 
+func (c *ESPHomeClient) SendMediaPlayerVolume(key uint32, volume float32) error {
+	slog.Debug("→ MediaPlayerVolume", "key", key, "volume", volume)
+
+	msg := &api.MediaPlayerCommandRequest{
+		Key:       key,
+		HasVolume: true,
+		Volume:    volume,
+	}
+
+	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
+		slog.Error("failed to send MediaPlayerVolume", "error", err)
+		return err
+	}
+
+	slog.Debug("MediaPlayerVolume sent", "key", key, "volume", volume)
+	return nil
+}
+
 func (c *ESPHomeClient) sendWithApiConn(msg proto.Message) error {
 	slog.Debug("→ sending via apiConn", "type", proto.MessageName(msg))
 

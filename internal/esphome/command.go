@@ -15,6 +15,7 @@ const (
 	CommandVoiceAssistantEnd
 	CommandVolumeUp
 	CommandVolumeDown
+	CommandVolumeSet
 )
 
 type Command struct {
@@ -33,6 +34,11 @@ type STTEndPayload struct {
 
 type MediaPlayerCommandPayload struct {
 	Key uint32
+}
+
+type VolumeSetPayload struct {
+	Key   uint32
+	Level float32
 }
 
 func containsLower(s, substr string) bool {

@@ -91,6 +91,7 @@ func main() {
 		esphomeClient.AudioEvents(),
 		esphomeClient.MediaPlayerEvents(),
 		esphomeClient.Commands(),
+		esphomeClient.MediaPlayerKey,
 	)
 
 	httpServer, err := newHTTPServer(cfg, ttsSynthesizer, ctrl)

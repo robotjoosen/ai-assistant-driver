@@ -75,10 +75,7 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Text string `json:"text"`
-		Wait bool   `json:"wait"`
-	}
+	var req TTSRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeProblem(w, http.StatusBadRequest, "Bad Request", "Invalid JSON")
 		return
@@ -94,7 +91,7 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, map[string]any{"success": true, "message": "TTS queued"})
+	s.writeJSON(w, SuccessResponse{Success: true, Message: "TTS queued"})
 }
 
 func (s *Server) handleListen(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +119,7 @@ func (s *Server) handleListen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, map[string]any{"success": true, "message": "Listening activated"})
+	s.writeJSON(w, SuccessResponse{Success: true, Message: "Listening activated"})
 }
 
 func (s *Server) handleLights(w http.ResponseWriter, r *http.Request) {
@@ -143,12 +140,7 @@ func (s *Server) handleLights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Action     string    `json:"action"`
-		EntityID   string    `json:"entity_id"`
-		Brightness int       `json:"brightness"`
-		Color      colorJSON `json:"color"`
-	}
+	var req LightRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeProblem(w, http.StatusBadRequest, "Bad Request", "Invalid JSON")
 		return
@@ -170,13 +162,84 @@ func (s *Server) handleLights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeJSON(w, map[string]any{"success": true, "message": fmt.Sprintf("Light %s", req.Action)})
+	s.writeJSON(w, SuccessResponse{Success: true, Message: fmt.Sprintf("Light %s", req.Action)})
 }
 
-type colorJSON struct {
-	R int `json:"r"`
-	G int `json:"g"`
-	B int `json:"b"`
+func (s *Server) handleVolume(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "POST method is required")
+		return
+	}
+
+	ctrl := s.controller
+	if ctrl == nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", "Controller not configured")
+		return
+	}
+
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeProblem(w, http.StatusBadRequest, "Bad Request", "Failed to read request body")
+		return
+	}
+
+	var req VolumeRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeProblem(w, http.StatusBadRequest, "Bad Request", "Invalid JSON")
+		return
+	}
+
+	if req.Level < 0 || req.Level > 1 {
+		writeProblem(w, http.StatusBadRequest, "Bad Request", "Level must be between 0.0 and 1.0")
+		return
+	}
+
+	if err := ctrl.SetVolume(req.Level); err != nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Volume set failed: %v", err))
+		return
+	}
+
+	s.writeJSON(w, SuccessResponse{Success: true, Message: fmt.Sprintf("Volume set to %d%%", int(req.Level*100))})
+}
+
+func (s *Server) handleVolumeUp(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "POST method is required")
+		return
+	}
+
+	ctrl := s.controller
+	if ctrl == nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", "Controller not configured")
+		return
+	}
+
+	if err := ctrl.IncreaseVolume(); err != nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Volume up failed: %v", err))
+		return
+	}
+
+	s.writeJSON(w, SuccessResponse{Success: true, Message: "Volume up"})
+}
+
+func (s *Server) handleVolumeDown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeProblem(w, http.StatusMethodNotAllowed, "Method Not Allowed", "POST method is required")
+		return
+	}
+
+	ctrl := s.controller
+	if ctrl == nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", "Controller not configured")
+		return
+	}
+
+	if err := ctrl.DecreaseVolume(); err != nil {
+		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Volume down failed: %v", err))
+		return
+	}
+
+	s.writeJSON(w, SuccessResponse{Success: true, Message: "Volume down"})
 }
 
 func (s *Server) writeJSON(w http.ResponseWriter, v any) {

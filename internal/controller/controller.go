@@ -79,6 +79,8 @@ type Controller struct {
 	mediaPlayerEvents    <-chan esphome.MediaPlayerEvent
 	commands             chan<- esphome.Command
 	errors               chan ErrorEvent
+
+	getMediaPlayerKey func() uint32
 }
 
 func New(
@@ -87,11 +89,13 @@ func New(
 	audioEvents <-chan esphome.AudioEvent,
 	mediaPlayerEvents <-chan esphome.MediaPlayerEvent,
 	commands chan<- esphome.Command,
+	getMediaPlayerKey func() uint32,
 ) *Controller {
 	return &Controller{
 		config:               cfg,
 		phase:                PhaseIdle,
 		voiceAssistantEvents: voiceAssistantEvents,
+		getMediaPlayerKey:    getMediaPlayerKey,
 		audioEvents:          audioEvents,
 		mediaPlayerEvents:    mediaPlayerEvents,
 		commands:             commands,
@@ -173,5 +177,26 @@ func (c *Controller) TriggerTTS(text string) error {
 
 func (c *Controller) ControlLight(action, entityID string, brightness int, color RGB) error {
 	slog.Info("controlling light", "action", action, "entity", entityID)
+	return nil
+}
+
+func (c *Controller) SetVolume(level float32) error {
+	slog.Info("setting volume", "level", level)
+	key := c.getMediaPlayerKey()
+	c.commands <- esphome.Command{Type: esphome.CommandVolumeSet, Payload: esphome.VolumeSetPayload{Key: key, Level: level}}
+	return nil
+}
+
+func (c *Controller) IncreaseVolume() error {
+	slog.Info("increasing volume")
+	key := c.getMediaPlayerKey()
+	c.commands <- esphome.Command{Type: esphome.CommandVolumeUp, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
+	return nil
+}
+
+func (c *Controller) DecreaseVolume() error {
+	slog.Info("decreasing volume")
+	key := c.getMediaPlayerKey()
+	c.commands <- esphome.Command{Type: esphome.CommandVolumeDown, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
 	return nil
 }
