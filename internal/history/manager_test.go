@@ -241,8 +241,8 @@ func TestConversationManager_SummarizationTrigger(t *testing.T) {
 
 	time.Sleep(200 * time.Millisecond)
 
-	if mgr.summary != "This is a summary." {
-		t.Errorf("expected summary 'This is a summary.', got %q", mgr.summary)
+	if got := mgr.GetSummary(); got != "This is a summary." {
+		t.Errorf("expected summary 'This is a summary.', got %q", got)
 	}
 }
 
@@ -262,8 +262,8 @@ func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 		mgr.AddMessage("Message", "Response")
 	}
 
-	if mgr.summary != "" {
-		t.Errorf("expected summary to remain empty on error, got %q", mgr.summary)
+	if got := mgr.GetSummary(); got != "" {
+		t.Errorf("expected summary to remain empty on error, got %q", got)
 	}
 }
 
