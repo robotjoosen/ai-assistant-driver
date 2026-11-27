@@ -319,7 +319,10 @@ machine.
 `MCP_SERVERS` is a JSON array. Each entry has a unique `name` and exactly one of `command`
 (stdio subprocess, with optional `args` and `env`) or `url` (Streamable HTTP). `ServerConfig`
 supports no custom headers, so for stdio servers pass secrets through `env`; never put secrets in
-a URL query (error text is redacted, but do not rely on it).
+a URL query (error text is redacted, but do not rely on it). A stdio server gets only a minimal
+environment (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `USER`, `LOGNAME`, `SHELL`, `TERM`) plus
+its own `env` entries; the daemon's other variables (`LLM_API_KEY`, `MCP_SERVERS`, ...) are not
+inherited, so each secret is given only to the server that needs it.
 
 ```json
 [

@@ -89,13 +89,34 @@ func newTransport(cfg ServerConfig) sdk.Transport {
 	}
 
 	cmd := exec.Command(cfg.Command, cfg.Args...)
-	// The subprocess inherits our environment plus the configured entries.
-	cmd.Env = os.Environ()
-	for key, value := range cfg.Env {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
+	cmd.Env = buildEnv(cfg, os.Environ())
 
 	return &sdk.CommandTransport{Command: cmd}
+}
+
+// inheritedEnv lists the only variables a stdio server takes from the daemon.
+// The rest (API keys, passwords, the MCP_SERVERS JSON with other servers'
+// tokens) stays private; a server gets its own secrets through ServerConfig.Env.
+var inheritedEnv = map[string]bool{
+	"PATH": true, "HOME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
+	"USER": true, "LOGNAME": true, "SHELL": true, "TERM": true,
+}
+
+// buildEnv returns the subprocess environment: the allowlisted variables from
+// parent plus cfg.Env, which wins on conflict.
+func buildEnv(cfg ServerConfig, parent []string) []string {
+	var env []string
+	for _, entry := range parent {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, overridden := cfg.Env[key]; inheritedEnv[key] && !overridden {
+			env = append(env, entry)
+		}
+	}
+	for key, value := range cfg.Env {
+		env = append(env, key+"="+value)
+	}
+
+	return env
 }
 
 func transportName(cfg ServerConfig) string {
