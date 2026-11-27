@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/config"
@@ -84,9 +85,20 @@ func newLLMClient(cfg *config.Config) (llm.Client, error) {
 		return nil, fmt.Errorf("creating LLM client: %w", err)
 	}
 
-	slog.Info("LLM client initialized", "url", cfg.LLM.BaseURL(), "model", cfg.LLM.Model)
+	slog.Info("LLM client initialized", "url", redactedURL(cfg.LLM.BaseURL()), "model", cfg.LLM.Model)
 
 	return client, nil
+}
+
+// redactedURL returns raw with any password masked, or "" when it does not
+// parse, so a malformed value carrying a credential is never logged.
+func redactedURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+
+	return parsed.Redacted()
 }
 
 // newHTTPServer builds the HTTP server without starting it. The controller is
