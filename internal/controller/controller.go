@@ -59,14 +59,20 @@ type RGB struct {
 // when Config.ReplyTimeout is not set.
 const DefaultReplyTimeout = 3 * time.Minute
 
-// Config wires a Controller. ReplyTimeout <= 0 means DefaultReplyTimeout.
+// DefaultPlaybackTimeout is how long the controller waits for the media player to report
+// idle after the reply is handed over, when Config.PlaybackTimeout is not set.
+const DefaultPlaybackTimeout = 30 * time.Second
+
+// Config wires a Controller. ReplyTimeout <= 0 means DefaultReplyTimeout and
+// PlaybackTimeout <= 0 means DefaultPlaybackTimeout.
 type Config struct {
-	STT            stt.Transcriber
-	TTSSynthesizer tts.Synthesizer
-	WAVServer      phases.WAVServer
-	Inbox          agent.Inbox
-	ReplyTimeout   time.Duration
-	Conversational ConversationalConfig
+	STT             stt.Transcriber
+	TTSSynthesizer  tts.Synthesizer
+	WAVServer       phases.WAVServer
+	Inbox           agent.Inbox
+	ReplyTimeout    time.Duration
+	PlaybackTimeout time.Duration
+	Conversational  ConversationalConfig
 }
 
 type ConversationalConfig struct {
@@ -83,6 +89,8 @@ type Controller struct {
 	// pendingID is the id of the voice message awaiting its reply, set while thinking.
 	pendingID     string
 	thinkingTimer *time.Timer
+	// playbackTimer ends the voice session if the media player never reports idle.
+	playbackTimer *time.Timer
 	// replies carries Deliver's replies to Run, keeping all state on one goroutine.
 	replies chan agent.Reply
 
@@ -111,6 +119,9 @@ func New(
 ) *Controller {
 	if cfg.ReplyTimeout <= 0 {
 		cfg.ReplyTimeout = DefaultReplyTimeout
+	}
+	if cfg.PlaybackTimeout <= 0 {
+		cfg.PlaybackTimeout = DefaultPlaybackTimeout
 	}
 
 	return &Controller{
@@ -149,6 +160,7 @@ func (c *Controller) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			c.stopPlaybackTimer()
 			if c.ttsCleanup != nil {
 				c.ttsCleanup()
 			}
@@ -164,6 +176,8 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleReply(reply)
 		case <-c.thinkingTimeout():
 			c.handleThinkingTimeout()
+		case <-c.playbackTimeout():
+			c.handlePlaybackTimeout()
 		}
 	}
 }
@@ -171,6 +185,7 @@ func (c *Controller) Run(ctx context.Context) {
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 	if event.State == "MEDIA_PLAYER_STATE_IDLE" && c.ttsCleanup != nil {
 		slog.Info("media player idle, cleaning up TTS file")
+		c.stopPlaybackTimer()
 		c.ttsCleanup()
 		c.ttsCleanup = nil
 

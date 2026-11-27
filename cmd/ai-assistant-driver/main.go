@@ -106,11 +106,12 @@ func main() {
 
 	ctrl := controller.New(
 		controller.Config{
-			STT:            sttClient,
-			TTSSynthesizer: ttsSynthesizer,
-			WAVServer:      httpServer,
-			Inbox:          inbox,
-			ReplyTimeout:   cfg.Agent.VoiceReplyTimeout,
+			STT:             sttClient,
+			TTSSynthesizer:  ttsSynthesizer,
+			WAVServer:       httpServer,
+			Inbox:           inbox,
+			ReplyTimeout:    cfg.Agent.VoiceReplyTimeout,
+			PlaybackTimeout: cfg.Agent.VoicePlaybackTimeout,
 			Conversational: controller.ConversationalConfig{
 				StoragePath: cfg.Conversational.StoragePath,
 			},

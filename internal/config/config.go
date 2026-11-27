@@ -42,6 +42,9 @@ type ChatConfig struct {
 type AgentConfig struct {
 	// VoiceReplyTimeout is how long the voice channel waits for the agent's reply.
 	VoiceReplyTimeout time.Duration `env:"VOICE_REPLY_TIMEOUT"`
+	// VoicePlaybackTimeout is how long the voice session waits for the media player to
+	// report idle before ending it anyway.
+	VoicePlaybackTimeout time.Duration `env:"VOICE_PLAYBACK_TIMEOUT"`
 	// MessageTimeout bounds the agent's handling of one message.
 	MessageTimeout time.Duration `env:"AGENT_MESSAGE_TIMEOUT"`
 }
@@ -134,8 +137,9 @@ func Load() (*Config, error) {
 			Enabled: true,
 		},
 		Agent: AgentConfig{
-			VoiceReplyTimeout: 3 * time.Minute,
-			MessageTimeout:    2 * time.Minute,
+			VoiceReplyTimeout:    3 * time.Minute,
+			VoicePlaybackTimeout: 30 * time.Second,
+			MessageTimeout:       2 * time.Minute,
 		},
 	}
 

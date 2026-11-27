@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"sync/atomic"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
@@ -19,15 +20,17 @@ func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, err
 func (f fakeSynthesizer) Close() error { return nil }
 
 // fakeWAVServer records the path it was asked to serve and answers with url.
+// cleanups counts how often the cleanup func it handed out ran.
 type fakeWAVServer struct {
-	path string
-	url  string
+	path     string
+	url      string
+	cleanups atomic.Int32
 }
 
 func (f *fakeWAVServer) ServeWAV(filePath string) (string, func(), error) {
 	f.path = filePath
 
-	return f.url, func() {}, nil
+	return f.url, func() { f.cleanups.Add(1) }, nil
 }
 
 type fakeTranscriber struct {

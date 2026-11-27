@@ -261,6 +261,137 @@ waitForEnd:
 	}
 }
 
+// spokenReplyController returns a controller that has just spoken a reply, so the
+// device is playing it and the playback timer runs.
+func spokenReplyController(t *testing.T, playbackTimeout time.Duration) (*Controller, chan esphome.Command, *fakeWAVServer) {
+	t.Helper()
+
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.config.PlaybackTimeout = playbackTimeout
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
+
+	wavServer, ok := c.config.WAVServer.(*fakeWAVServer)
+	if !ok {
+		t.Fatal("WAVServer is not a fakeWAVServer")
+	}
+
+	return c, commands, wavServer
+}
+
+// runController runs c until the returned stop func is called, which waits for Run to return.
+func runController(c *Controller) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Run(ctx)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// waitForEnd reads commands until a CommandVoiceAssistantEnd arrives or the test deadline passes.
+func waitForEnd(t *testing.T, commands <-chan esphome.Command) {
+	t.Helper()
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case cmd := <-commands:
+			if cmd.Type == esphome.CommandVoiceAssistantEnd {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for CommandVoiceAssistantEnd")
+		}
+	}
+}
+
+// requireNoEnd fails if a CommandVoiceAssistantEnd shows up on commands within quiet.
+func requireNoEnd(t *testing.T, commands <-chan esphome.Command, quiet time.Duration) {
+	t.Helper()
+
+	window := time.After(quiet)
+	for {
+		select {
+		case cmd := <-commands:
+			if cmd.Type == esphome.CommandVoiceAssistantEnd {
+				t.Fatal("unexpected CommandVoiceAssistantEnd")
+			}
+		case <-window:
+			return
+		}
+	}
+}
+
+func TestController_PlaybackTimeoutEndsVoiceSession(t *testing.T) {
+	const timeout = 10 * time.Millisecond
+	c, commands, wavServer := spokenReplyController(t, timeout)
+	stop := runController(c)
+
+	waitForEnd(t, commands)
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times, want 1", got)
+	}
+
+	requireNoEnd(t, commands, 10*timeout)
+	stop()
+
+	if c.ttsCleanup != nil {
+		t.Error("ttsCleanup still set after the timeout")
+	}
+	if c.playbackTimer != nil {
+		t.Error("playback timer still set after it fired")
+	}
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times in total, want 1", got)
+	}
+}
+
+func TestController_MediaPlayerIdleStopsPlaybackTimer(t *testing.T) {
+	const timeout = 10 * time.Millisecond
+	c, commands, wavServer := spokenReplyController(t, timeout)
+	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
+	stop := runController(c)
+	waitForEnd(t, commands)
+
+	requireNoEnd(t, commands, 10*timeout)
+	stop()
+
+	if c.playbackTimer != nil {
+		t.Error("playback timer still set after the media player went idle")
+	}
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times, want 1", got)
+	}
+}
+
+func TestController_NewListeningClearsPlaybackTimer(t *testing.T) {
+	const timeout = 10 * time.Millisecond
+	c, commands, _ := spokenReplyController(t, timeout)
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+	if c.phase != PhaseListening {
+		t.Fatalf("phase = %v, want %v", c.phase, PhaseListening)
+	}
+	stop := runController(c)
+
+	requireNoEnd(t, commands, 10*timeout)
+	stop()
+
+	if c.phase != PhaseListening {
+		t.Errorf("phase = %v, want %v: the stale timer ended the new exchange", c.phase, PhaseListening)
+	}
+	if c.playbackTimer != nil {
+		t.Error("playback timer still set after a new listening phase started")
+	}
+}
+
 func TestController_DeliverHonoursContext(t *testing.T) {
 	c := New(Config{}, nil, nil, nil, make(chan esphome.Command, 1), nil)
 	if err := c.Deliver(context.Background(), agent.Reply{}); err != nil {

@@ -80,6 +80,7 @@ func (c *Controller) handleListeningStart() {
 	transcriber.Reset()
 	transcriber.ResetVAD()
 
+	c.stopPlaybackTimer()
 	c.phase = PhaseListening
 	slog.Info("listening phase started")
 
@@ -234,9 +235,42 @@ func (c *Controller) stopThinkingTimer() {
 	}
 }
 
+// playbackTimeout is the playback timer's channel, or nil (never ready) when no timer runs.
+func (c *Controller) playbackTimeout() <-chan time.Time {
+	if c.playbackTimer == nil {
+		return nil
+	}
+
+	return c.playbackTimer.C
+}
+
+func (c *Controller) stopPlaybackTimer() {
+	if c.playbackTimer != nil {
+		c.playbackTimer.Stop()
+		c.playbackTimer = nil
+	}
+}
+
+// handlePlaybackTimeout ends the voice session when the media player never reported idle,
+// so the device does not stay in its replying state and the temp WAV file is removed.
+func (c *Controller) handlePlaybackTimeout() {
+	c.playbackTimer = nil
+
+	slog.Warn("media player did not report idle, ending voice session",
+		"timeout", c.config.PlaybackTimeout)
+
+	if c.ttsCleanup != nil {
+		c.ttsCleanup()
+		c.ttsCleanup = nil
+	}
+
+	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+}
+
 // reset returns to idle and forgets the conversation turn in flight.
 func (c *Controller) reset() {
 	c.stopThinkingTimer()
+	c.stopPlaybackTimer()
 	c.phase = PhaseIdle
 	c.pendingID = ""
 	c.transcript = ""
@@ -271,9 +305,10 @@ func (c *Controller) handleReplyStart() {
 		return
 	}
 
-	c.ttsCleanup = cleanup
 	c.logVoiceTiming(time.Now())
 	c.reset()
+	c.ttsCleanup = cleanup
+	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
 	slog.Info("reply phase completed")
 }
 
