@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -56,5 +57,55 @@ func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
 	const wantSize = 44 + 1600*2
 	if diff := info.Size() - wantSize; diff < -4 || diff > 4 {
 		t.Errorf("WAV size = %d, want %d +/- 4", info.Size(), wantSize)
+	}
+}
+
+type failingSynthesizer struct{ err error }
+
+func (f failingSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
+	return tts.Audio{}, f.err
+}
+
+func (f failingSynthesizer) Close() error { return nil }
+
+type failingWAVServer struct{ err error }
+
+func (f failingWAVServer) ServeWAV(string) (string, func(), error) { return "", nil, f.err }
+
+func TestSynthesizeToURL(t *testing.T) {
+	audio := tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}
+	boom := errors.New("boom")
+
+	tests := []struct {
+		name        string
+		synthesizer tts.Synthesizer
+		server      WAVServer
+		wantURL     string
+		wantErr     error
+	}{
+		{"served", fakeSynthesizer{audio: audio}, &fakeWAVServer{}, "http://example.test/reply.wav", nil},
+		{"synthesis_fails", failingSynthesizer{err: boom}, &fakeWAVServer{}, "", boom},
+		{"serving_fails", fakeSynthesizer{audio: audio}, failingWAVServer{err: boom}, "", boom},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			url, cleanup, err := SynthesizeToURL(context.Background(), tt.synthesizer, tt.server, t.TempDir(), "hello")
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("SynthesizeToURL() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				if cleanup != nil {
+					t.Error("cleanup is set on error")
+				}
+
+				return
+			}
+			defer cleanup()
+
+			if url != tt.wantURL {
+				t.Errorf("url = %q, want %q", url, tt.wantURL)
+			}
+		})
 	}
 }

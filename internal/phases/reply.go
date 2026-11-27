@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
@@ -28,37 +29,49 @@ func NewReplyPhase(synthesizer tts.Synthesizer, server WAVServer, commands chan<
 	}
 }
 
+// SynthesizeToURL synthesizes text, saves it as a WAV file under storagePath and serves it,
+// returning the URL the device can fetch and a cleanup func that removes the served file.
+func SynthesizeToURL(
+	ctx context.Context,
+	synthesizer tts.Synthesizer,
+	server WAVServer,
+	storagePath, text string,
+) (string, func(), error) {
+	audio, err := synthesizer.Synthesize(ctx, text)
+	if err != nil {
+		return "", nil, fmt.Errorf("synthesizing text: %w", err)
+	}
+
+	slog.Info("synthesized audio", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
+
+	wavPath, err := tts.SaveWAVFile(audio.PCM, audio.SampleRate, audio.BitDepth, audio.Channels, storagePath)
+	if err != nil {
+		return "", nil, fmt.Errorf("saving WAV file: %w", err)
+	}
+
+	slog.Info("saved WAV file", "path", wavPath)
+
+	audioURL, cleanup, err := server.ServeWAV(wavPath)
+	if err != nil {
+		return "", nil, fmt.Errorf("serving WAV file: %w", err)
+	}
+
+	slog.Info("serving audio", "url", audioURL)
+
+	return audioURL, cleanup, nil
+}
+
 func (p *ReplyPhase) Run(ctx context.Context, response string) (func(), error) {
 	slog.Info("reply phase: synthesizing text", "text_length", len(response))
 
 	p.commands <- esphome.Command{Type: esphome.CommandTTSStart, Payload: esphome.TTSEndPayload{Text: response}}
 
-	audio, err := p.synthesizer.Synthesize(ctx, response)
+	audioURL, cleanup, err := SynthesizeToURL(ctx, p.synthesizer, p.server, p.storagePath, response)
 	if err != nil {
 		slog.Error("reply phase: failed to synthesize", "error", err)
 		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
 		return nil, err
 	}
-
-	slog.Info("reply phase: synthesized audio", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
-
-	wavPath, err := tts.SaveWAVFile(audio.PCM, audio.SampleRate, audio.BitDepth, audio.Channels, p.storagePath)
-	if err != nil {
-		slog.Error("reply phase: failed to save WAV", "error", err)
-		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
-		return nil, err
-	}
-
-	slog.Info("reply phase: saved WAV file", "path", wavPath)
-
-	audioURL, cleanup, err := p.server.ServeWAV(wavPath)
-	if err != nil {
-		slog.Error("reply phase: failed to serve WAV", "error", err)
-		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
-		return nil, err
-	}
-
-	slog.Info("reply phase: audio URL", "url", audioURL)
 
 	p.commands <- esphome.Command{
 		Type:    esphome.CommandTTSEnd,
