@@ -4,6 +4,13 @@
 
 This is a Go application that bridges speech-to-text tools (Whisper, Coqui) with ESPHome Voice Assistant. It handles audio processing, VAD (Voice Activity Detection), and communication with ESPHome devices.
 
+It runs as a daemon around an inbox/outbox agent: the voice channel (ESPHome) and the SSH chat
+channel (a unix socket plus the `ai-assistant-driver chat` client) share one conversation. The LLM
+is Ollama (local, or Ollama Cloud via `LLM_URL` and `LLM_API_KEY`); extra tools come from MCP
+servers. Design: [docs/superpowers/specs/2026-11-27-pi-agent-daemon-design.md](./docs/superpowers/specs/2026-11-27-pi-agent-daemon-design.md).
+
+Requires Go 1.25 or newer (`go 1.25.0` in `go.mod`).
+
 ---
 
 ## Build, Lint & Test Commands
@@ -238,8 +245,12 @@ func TestAudioProcessor_RejectsInvalidSampleRate(t *testing.T) {
 ├── cmd/
 │   └── ai-assistant-driver/   # Main application entry point
 ├── internal/
+│   ├── agent/                 # Inbox/outbox agent and channel router
+│   ├── chat/                  # SSH chat channel: unix socket server and `chat` client
 │   ├── config/                # Configuration handling
 │   ├── esphome/               # ESPHome device client
+│   ├── tools/
+│   │   └── mcp/               # MCP servers wrapped as LLM tools
 │   └── whisper/               # Speech to text bridge
 ├── pkg/                       # Reusable packages (if any)
 ├── testdata/                  # Test fixtures and data
@@ -266,6 +277,74 @@ The Wyoming service can be configured with the following environment variables:
 - `WYOMING_HOST` - Wyoming server host (default: "localhost")
 - `WYOMING_PORT` - Wyoming server port (default: 10300)
 - `WYOMING_LANGUAGE` - Language for transcription (default: "en")
+
+---
+
+## Agent Daemon Configuration
+
+Variables are read from the environment or a `.env` file (see `.env.example`). `ESP_HOME_ADDRESS`
+and `LLM_MODEL` are required.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_URL` | empty | Base URL of the Ollama API. Takes precedence over `LLM_HOST`/`LLM_PORT`. For Ollama Cloud use `https://ollama.com`. |
+| `LLM_API_KEY` | empty | API key sent to the LLM endpoint (needed for Ollama Cloud). |
+| `LLM_HOST` / `LLM_PORT` | `localhost` / `11434` | Used only when `LLM_URL` is empty. |
+| `LLM_MODEL` | none (required) | Model name. |
+| `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. |
+| `AGENT_MESSAGE_TIMEOUT` | `2m` | Upper bound for the agent to handle one message, on any channel. |
+| `CHAT_SOCKET_PATH` | see below | Unix socket the daemon listens on and `chat` connects to. |
+| `MCP_SERVERS` | empty (no servers) | JSON array of MCP servers, see below. |
+
+### SSH chat (`ai-assistant-driver chat`)
+
+Log in to the machine that runs the daemon and run `ai-assistant-driver chat`. Each line you type
+is sent to the agent and the typed reply is printed (it is not spoken). Voice exchanges appear in
+the session as `[voice] you: ...` and `[voice] agent: ...` lines. The client exits when the daemon
+closes the connection; run it again once the daemon is back.
+
+`chat` is interactive: it reads lines from the terminal. Piping input
+(`echo hi | ai-assistant-driver chat`) exits at EOF without waiting for the reply, so scripted use
+is not supported.
+
+`CHAT_SOCKET_PATH` defaults to `$XDG_RUNTIME_DIR/ai-assistant-driver.sock` when that variable is
+set, else a per-uid file in the OS temp dir. A daemon run as a system service usually has no
+`XDG_RUNTIME_DIR` while an SSH login does, so the two would not find each other. Set
+`CHAT_SOCKET_PATH` to the same explicit path for the daemon and for the `chat` client, for example
+a path in a directory only that user can access. The temp-dir fallback is not safe on a shared
+machine.
+
+### MCP servers
+
+`MCP_SERVERS` is a JSON array. Each entry has a unique `name` and exactly one of `command`
+(stdio subprocess, with optional `args` and `env`) or `url` (Streamable HTTP). `ServerConfig`
+supports no custom headers, so for stdio servers pass secrets through `env`; never put secrets in
+a URL query (error text is redacted, but do not rely on it).
+
+```json
+[
+  {"name": "files", "command": "npx", "args": ["-y", "some-mcp-server"], "env": {"TOKEN": "..."}},
+  {"name": "home", "url": "http://localhost:9000/mcp", "voice": true}
+]
+```
+
+Tools are exposed to the model as `<server>_<tool>`, e.g. `home_turn_on_light`.
+
+Tool availability per channel:
+
+- SSH can use all MCP tools.
+- Voice can use only MCP tools from servers with `"voice": true` (default `false`). Anything the
+  microphone hears could otherwise trigger a side-effecting tool.
+- Native tools (weather, OpenWrt, speedtest) are available to both.
+
+## Known limitations
+
+- While the agent is thinking, ESPHome Idle events (including a genuine device-side stop request)
+  are ignored until the reply arrives or `VOICE_REPLY_TIMEOUT` passes. The ESPHome client maps the
+  stop request, RUN_END and unrecognised events all to Idle.
+- Unanswered inbox messages are lost on restart (no durable inbox).
+- Ollama speech is not used (Linux support pending, not available on Ollama Cloud as of Oct 2026).
+  Piper and Whisper still run as Wyoming services on the Pi or elsewhere.
 
 ---
 
