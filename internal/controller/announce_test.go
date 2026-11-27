@@ -249,6 +249,7 @@ func TestController_NextAnnouncementStartsAfterPlaybackEnds(t *testing.T) {
 		t.Fatal("a second announcement started while the first was playing")
 	}
 
+	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_PLAYING"})
 	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
 	pumpAnnouncements(c)
 
@@ -264,6 +265,7 @@ func TestController_MediaIdleAfterAnnouncementCleansUpWithoutEnd(t *testing.T) {
 	pumpAnnouncements(c)
 	requirePlayMedia(t, receiveCommand(t, commands), "http://x/announce.wav")
 
+	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_PLAYING"})
 	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
 	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
 
@@ -354,5 +356,111 @@ func TestController_ZeroMediaPlayerKeyDropsAnnouncement(t *testing.T) {
 	}
 	if wavServer.path != "" {
 		t.Error("audio was synthesized for an announcement that cannot be played")
+	}
+}
+
+func mediaState(state string) esphome.MediaPlayerEvent {
+	return esphome.MediaPlayerEvent{State: state}
+}
+
+func TestController_IdleBeforePlaybackStartedIsIgnoredForAnnouncement(t *testing.T) {
+	c, commands, wavServer, _, _ := announceController(t)
+	mustSpeak(t, c, "hello")
+	mustSpeak(t, c, "second")
+	pumpAnnouncements(c)
+	requirePlayMedia(t, receiveCommand(t, commands), "http://x/announce.wav")
+
+	// A volume or mute report can still say IDLE before the device fetched the file.
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+	pumpAnnouncements(c)
+
+	if got := wavServer.cleanups.Load(); got != 0 {
+		t.Errorf("cleanup ran %d times on a leading idle, want 0", got)
+	}
+	if c.ttsCleanup == nil || c.playbackTimer == nil || !c.announcing {
+		t.Error("the announcement's playback state was cleared by a leading idle")
+	}
+	if len(commands) != 0 {
+		t.Error("the next announcement replaced the one still starting")
+	}
+}
+
+func TestController_IdleBeforePlaybackStartedIsIgnoredForReply(t *testing.T) {
+	c, commands, wavServer := spokenReplyController(t, time.Minute)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+
+	if got := wavServer.cleanups.Load(); got != 0 {
+		t.Errorf("cleanup ran %d times on a leading idle, want 0", got)
+	}
+	if c.ttsCleanup == nil || c.playbackTimer == nil {
+		t.Error("the reply's playback state was cleared by a leading idle")
+	}
+	if hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("a leading idle ended the voice session")
+	}
+}
+
+func TestController_IdleAfterPlaybackStartedEndsAnnouncement(t *testing.T) {
+	for _, started := range []string{"MEDIA_PLAYER_STATE_ANNOUNCING", "MEDIA_PLAYER_STATE_PLAYING"} {
+		t.Run(started, func(t *testing.T) {
+			c, commands, wavServer, _, _ := announceController(t)
+			mustSpeak(t, c, "hello")
+			pumpAnnouncements(c)
+			requirePlayMedia(t, receiveCommand(t, commands), "http://x/announce.wav")
+
+			c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+			c.handleMediaPlayerEvent(mediaState(started))
+			c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+
+			if got := wavServer.cleanups.Load(); got != 1 {
+				t.Errorf("cleanup ran %d times, want 1", got)
+			}
+			if hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+				t.Error("an announcement ended a voice assistant session that never started")
+			}
+			if c.ttsCleanup != nil || c.playbackTimer != nil || c.announcing || c.playbackSeen {
+				t.Error("announcement playback state was not cleared")
+			}
+		})
+	}
+}
+
+func TestController_IdleAfterPlaybackStartedEndsReplyAndSendsEnd(t *testing.T) {
+	c, commands, wavServer := spokenReplyController(t, time.Minute)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_PLAYING"))
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times, want 1", got)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("the reply's playback ended without CommandVoiceAssistantEnd")
+	}
+	if c.ttsCleanup != nil || c.playbackTimer != nil || c.playbackSeen {
+		t.Error("reply playback state was not cleared")
+	}
+}
+
+func TestController_PlaybackTimeoutStillEndsWhenNoStateSeen(t *testing.T) {
+	c, commands, wavServer := spokenReplyController(t, 10*time.Millisecond)
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+
+	select {
+	case <-c.playbackTimeout():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the playback timer never fired")
+	}
+	c.handlePlaybackTimeout()
+
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times, want 1", got)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("the playback timeout did not end the voice session")
+	}
+	if c.playbackSeen {
+		t.Error("playbackSeen still set after the timeout")
 	}
 }

@@ -86,6 +86,7 @@ func (c *Controller) handleListeningStart() {
 		c.ttsCleanup()
 		c.ttsCleanup = nil
 		c.announcing = false
+		c.playbackSeen = false
 	}
 
 	c.phase = PhaseListening
@@ -273,6 +274,7 @@ func (c *Controller) handlePlaybackTimeout() {
 
 	c.ttsCleanup()
 	c.ttsCleanup = nil
+	c.playbackSeen = false
 
 	if c.announcing {
 		c.announcing = false
@@ -324,6 +326,7 @@ func (c *Controller) handleReplyStart() {
 	c.logVoiceTiming(time.Now())
 	c.reset()
 	c.ttsCleanup = cleanup
+	c.playbackSeen = false
 	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
 	slog.Info("reply phase completed")
 }

@@ -89,6 +89,9 @@ type Controller struct {
 	ttsCleanup  func()
 	// announcing is true while ttsCleanup belongs to an announcement, not to a voice reply.
 	announcing bool
+	// playbackSeen is true once the media player reported a non-idle state for the pending
+	// playback; an idle report before that is a leading one (volume or mute) and is ignored.
+	playbackSeen bool
 
 	// pendingID is the id of the voice message awaiting its reply, set while thinking.
 	pendingID     string
@@ -206,22 +209,37 @@ func (c *Controller) Run(ctx context.Context) {
 }
 
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
-	if event.State == "MEDIA_PLAYER_STATE_IDLE" && c.ttsCleanup != nil {
-		slog.Info("media player idle, cleaning up TTS file")
-		c.stopPlaybackTimer()
-		c.ttsCleanup()
-		c.ttsCleanup = nil
-
-		// An announcement never started a voice session, so there is none to end.
-		if c.announcing {
-			c.announcing = false
-
-			return
-		}
-
-		slog.Info("sending voice assistant end event")
-		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+	if c.ttsCleanup == nil {
+		return
 	}
+
+	if event.State != "MEDIA_PLAYER_STATE_IDLE" {
+		c.playbackSeen = true
+
+		return
+	}
+
+	if !c.playbackSeen {
+		slog.Debug("ignoring media player idle before playback started")
+
+		return
+	}
+
+	slog.Info("media player idle, cleaning up TTS file")
+	c.stopPlaybackTimer()
+	c.ttsCleanup()
+	c.ttsCleanup = nil
+	c.playbackSeen = false
+
+	// An announcement never started a voice session, so there is none to end.
+	if c.announcing {
+		c.announcing = false
+
+		return
+	}
+
+	slog.Info("sending voice assistant end event")
+	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
 func (c *Controller) CurrentPhase() Phase {

@@ -356,6 +356,7 @@ func TestController_PlaybackTimeoutEndsVoiceSession(t *testing.T) {
 func TestController_MediaPlayerIdleStopsPlaybackTimer(t *testing.T) {
 	const timeout = 10 * time.Millisecond
 	c, commands, wavServer := spokenReplyController(t, timeout)
+	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_PLAYING"})
 	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
 	stop := runController(c)
 	waitForEnd(t, commands)

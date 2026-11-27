@@ -149,6 +149,7 @@ func (c *Controller) startAnnouncement(text string) {
 	}
 	c.ttsCleanup = cleanup
 	c.announcing = true
+	c.playbackSeen = false
 	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
 	slog.Info("announcement started", "text_length", len(text))
 }
