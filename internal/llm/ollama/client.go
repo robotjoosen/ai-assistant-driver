@@ -24,13 +24,20 @@ type OllamaClient struct {
 	systemMessage string
 }
 
-// bearerTransport adds the API key as a bearer token to every request.
+// bearerTransport adds the API key as a bearer token to requests for the
+// configured scheme and host only, so a redirect elsewhere never receives it.
 type bearerTransport struct {
 	apiKey string
+	scheme string
+	host   string
 	next   http.RoundTripper
 }
 
 func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != t.scheme || req.URL.Host != t.host {
+		return t.next.RoundTrip(req)
+	}
+
 	// RoundTrippers must not modify the caller's request.
 	authed := req.Clone(req.Context())
 	authed.Header.Set("Authorization", "Bearer "+t.apiKey)
@@ -52,7 +59,12 @@ func NewClient(cfg Config) (llm.Client, error) {
 
 	httpClient := &http.Client{Timeout: 120 * time.Second}
 	if cfg.APIKey != "" {
-		httpClient.Transport = bearerTransport{apiKey: cfg.APIKey, next: http.DefaultTransport}
+		httpClient.Transport = bearerTransport{
+			apiKey: cfg.APIKey,
+			scheme: baseURL.Scheme,
+			host:   baseURL.Host,
+			next:   http.DefaultTransport,
+		}
 	}
 
 	return &OllamaClient{

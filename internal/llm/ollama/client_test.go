@@ -109,3 +109,42 @@ func TestNewClient_RejectsBadURL(t *testing.T) {
 		})
 	}
 }
+
+func TestNewClient_BearerNotSentOnCrossHostRedirect(t *testing.T) {
+	var otherAuth, otherSeen string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherSeen = r.URL.Path
+		otherAuth = r.Header.Get("Authorization")
+
+		if _, err := w.Write([]byte(chatReply)); err != nil {
+			t.Errorf("writing reply: %v", err)
+		}
+	}))
+	t.Cleanup(other.Close)
+
+	var firstAuth string
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstAuth = r.Header.Get("Authorization")
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(first.Close)
+
+	client, err := NewClient(Config{URL: first.URL, APIKey: "secret", Model: "m"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	if _, _, err := client.Chat(context.Background(), "hi", "", nil); err != nil {
+		t.Fatalf("Chat: %v", err)
+	}
+
+	if firstAuth != "Bearer secret" {
+		t.Errorf("configured host got Authorization %q, want the bearer token", firstAuth)
+	}
+	if otherSeen == "" {
+		t.Fatal("redirect target was never reached")
+	}
+	if otherAuth != "" {
+		t.Errorf("redirect target got Authorization %q, want none", otherAuth)
+	}
+}
