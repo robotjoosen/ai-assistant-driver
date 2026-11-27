@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
@@ -46,7 +47,9 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 
 	tools := p.toolExecutor.GetTools()
 
+	callStarted := time.Now()
 	response, toolCalls, err := p.llmClient.Chat(ctx, transcript, conversationContext, tools)
+	logLLMCall(0, callStarted, response, toolCalls)
 	if err != nil {
 		slog.Error("failed to get LLM response", "error", err)
 		return ErrorResponse
@@ -60,7 +63,13 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 
 		slog.Info("tool calls detected", "count", len(toolCalls))
 
+		batchStarted := time.Now()
 		results := p.toolExecutor.ExecuteAll(ctx, toolCalls)
+		slog.Info("tool batch",
+			slog.Int("round", round),
+			slog.Int("count", len(toolCalls)),
+			slog.Int64("duration_ms", time.Since(batchStarted).Milliseconds()),
+		)
 
 		for _, result := range results {
 			slog.Debug("tool result", "call_id", result.CallID, "result", result.Result, "error", result.Error)
@@ -68,7 +77,9 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 
 		conversationContext = p.buildConversationContextWithToolResults(conversationContext, toolCalls, results)
 
+		callStarted = time.Now()
 		response, toolCalls, err = p.llmClient.Chat(ctx, "", conversationContext, tools)
+		logLLMCall(round+1, callStarted, response, toolCalls)
 		if err != nil {
 			slog.Error("failed to get LLM response after tool execution", "error", err)
 			return ErrorResponse
@@ -80,6 +91,16 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 	)
 
 	return response
+}
+
+// logLLMCall records one model round trip. It logs sizes only, never the text itself.
+func logLLMCall(round int, started time.Time, response string, toolCalls []llm.ToolCall) {
+	slog.Info("llm call",
+		slog.Int("round", round),
+		slog.Int64("duration_ms", time.Since(started).Milliseconds()),
+		slog.Int("tool_calls", len(toolCalls)),
+		slog.Bool("has_text", response != ""),
+	)
 }
 
 func (p *ThinkingPhase) buildConversationContextWithToolResults(

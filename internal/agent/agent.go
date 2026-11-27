@@ -61,6 +61,7 @@ func (a *Agent) Run(ctx context.Context) {
 }
 
 func (a *Agent) handle(ctx context.Context, msg Message) {
+	handlingStarted := time.Now()
 	log := slog.With("id", msg.ID, "origin", msg.Origin.String())
 
 	if !msg.Deadline.IsZero() && !time.Now().Before(msg.Deadline) {
@@ -74,8 +75,16 @@ func (a *Agent) handle(ctx context.Context, msg Message) {
 	}
 
 	thinkCtx, cancel := a.messageContext(ctx, msg.Deadline)
+	thinkStarted := time.Now()
 	text := thinker.Run(thinkCtx, msg.Text, a.cfg.Hints[msg.Origin.Channel])
 	cancel()
+
+	slog.Info("agent timing",
+		slog.String("message_id", msg.ID),
+		slog.String("channel", string(msg.Origin.Channel)),
+		slog.Int64("queue_ms", handlingStarted.Sub(msg.At).Milliseconds()),
+		slog.Int64("think_ms", time.Since(thinkStarted).Milliseconds()),
+	)
 
 	a.cfg.Recorder.AddMessageFrom(msg.Origin.String(), msg.Text, text)
 

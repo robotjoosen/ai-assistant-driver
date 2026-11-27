@@ -1,8 +1,15 @@
 package controller
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -321,5 +328,117 @@ func TestController_ErrorEventWhileThinkingReturnsToIdle(t *testing.T) {
 	}
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
+// syncBuffer lets a test read captured log output while other goroutines may still write.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// captureLogs routes the default slog logger into a buffer until the test ends.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+
+	buf := &syncBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	return buf
+}
+
+// logLines returns the captured log records whose message is msg.
+func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
+	t.Helper()
+
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", raw, err)
+		}
+		if record["msg"] == msg {
+			lines = append(lines, record)
+		}
+	}
+
+	return lines
+}
+
+// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
+func requireNonNegativeInt(t *testing.T, record map[string]any, key string) {
+	t.Helper()
+
+	value, ok := record[key].(float64)
+	if !ok || value < 0 || value != math.Trunc(value) {
+		t.Fatalf("%s = %v in %v, want an integer >= 0", key, record[key], record)
+	}
+}
+
+func TestController_LogsVoiceTimingAfterSpokenReply(t *testing.T) {
+	buf := captureLogs(t)
+	inbox := &fakeInbox{}
+	c, _ := listeningController(t, "private question", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "private answer"})
+
+	lines := logLines(t, buf, "voice timing")
+	if len(lines) != 1 {
+		t.Fatalf("got %d voice timing lines, want 1", len(lines))
+	}
+	for _, key := range []string{"stt_ms", "agent_ms", "tts_ms", "total_ms"} {
+		requireNonNegativeInt(t, lines[0], key)
+	}
+	if strings.Contains(fmt.Sprint(lines[0]), "private") {
+		t.Errorf("voice timing line contains conversation text: %v", lines[0])
+	}
+	if !c.speechEndedAt.IsZero() || c.sttMs != 0 || !c.inboxPutAt.IsZero() || !c.replyReceivedAt.IsZero() {
+		t.Error("timing fields not cleared by reset")
+	}
+}
+
+func TestController_NoVoiceTimingWithoutSpokenReply(t *testing.T) {
+	tests := []struct {
+		name string
+		act  func(c *Controller)
+	}{
+		{"stale_reply", func(c *Controller) {
+			c.handleReply(agent.Reply{InReplyTo: "some-other-message", Text: "stale"})
+		}},
+		{"reply_timeout", func(c *Controller) { c.handleThinkingTimeout() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := captureLogs(t)
+			inbox := &fakeInbox{}
+			c, _ := listeningController(t, "hello", inbox)
+			c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+			tt.act(c)
+
+			if lines := logLines(t, buf, "voice timing"); len(lines) != 0 {
+				t.Errorf("got %d voice timing lines, want none", len(lines))
+			}
+		})
 	}
 }

@@ -93,6 +93,12 @@ type Controller struct {
 	errors               chan ErrorEvent
 
 	getMediaPlayerKey func() uint32
+
+	// Timestamps of the turn in flight, logged as "voice timing" once the reply is spoken.
+	speechEndedAt   time.Time
+	sttMs           time.Duration
+	inboxPutAt      time.Time
+	replyReceivedAt time.Time
 }
 
 func New(

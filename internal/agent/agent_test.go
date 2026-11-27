@@ -1,7 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"log/slog"
+	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -263,5 +268,103 @@ func TestAgent_DropsMessageWithoutThinker(t *testing.T) {
 	}
 	if got := h.recorder.snapshot(); len(got) != 1 {
 		t.Errorf("recorded %v, want only the kept message", got)
+	}
+}
+
+// syncBuffer lets a test read captured log output while the worker may still write.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// captureLogs routes the default slog logger into a buffer until the test ends.
+// Call it before startAgent so the logger is restored only after the worker stopped.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+
+	buf := &syncBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	return buf
+}
+
+// logLines returns the captured log records whose message is msg.
+func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
+	t.Helper()
+
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", raw, err)
+		}
+		if record["msg"] == msg {
+			lines = append(lines, record)
+		}
+	}
+
+	return lines
+}
+
+// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
+func requireNonNegativeInt(t *testing.T, record map[string]any, key string) {
+	t.Helper()
+
+	value, ok := record[key].(float64)
+	if !ok || value < 0 || value != math.Trunc(value) {
+		t.Fatalf("%s = %v in %v, want an integer >= 0", key, record[key], record)
+	}
+}
+
+func TestAgent_LogsTimingPerHandledMessage(t *testing.T) {
+	buf := captureLogs(t)
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "secret words", At: time.Now()})
+	h.outbox.next(t)
+
+	lines := logLines(t, buf, "agent timing")
+	if len(lines) != 1 {
+		t.Fatalf("got %d agent timing lines, want 1", len(lines))
+	}
+	line := lines[0]
+	if line["message_id"] != "1" || line["channel"] != "voice" {
+		t.Errorf("message_id = %v, channel = %v, want 1 and voice", line["message_id"], line["channel"])
+	}
+	requireNonNegativeInt(t, line, "queue_ms")
+	requireNonNegativeInt(t, line, "think_ms")
+	if strings.Contains(buf.String(), "secret words") {
+		t.Error("log output contains the message text")
+	}
+}
+
+func TestAgent_ExpiredMessageLogsNoTiming(t *testing.T) {
+	buf := captureLogs(t)
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "stale", Deadline: time.Now().Add(-time.Minute)})
+	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "live"})
+	h.outbox.next(t)
+
+	lines := logLines(t, buf, "agent timing")
+	if len(lines) != 1 || lines[0]["message_id"] != "2" {
+		t.Fatalf("agent timing lines = %v, want only one for message 2", lines)
 	}
 }

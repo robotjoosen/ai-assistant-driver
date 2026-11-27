@@ -1,10 +1,15 @@
 package phases
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
@@ -116,5 +121,116 @@ func TestThinkingPhase_ToolErrorIsPassedToModel(t *testing.T) {
 	}
 	if !strings.Contains(client.contexts[1], "Error: boom") {
 		t.Errorf("second context should contain the tool error, got %q", client.contexts[1])
+	}
+}
+
+// syncBuffer lets a test read captured log output while other goroutines may still write.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// captureLogs routes the default slog logger into a buffer until the test ends.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+
+	buf := &syncBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	return buf
+}
+
+// logLines returns the captured log records whose message is msg.
+func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
+	t.Helper()
+
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", raw, err)
+		}
+		if record["msg"] == msg {
+			lines = append(lines, record)
+		}
+	}
+
+	return lines
+}
+
+// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
+func requireNonNegativeInt(t *testing.T, record map[string]any, key string) float64 {
+	t.Helper()
+
+	value, ok := record[key].(float64)
+	if !ok || value < 0 || value != math.Trunc(value) {
+		t.Fatalf("%s = %v in %v, want an integer >= 0", key, record[key], record)
+	}
+
+	return value
+}
+
+func TestThinkingPhase_LogsLLMAndToolTimings(t *testing.T) {
+	buf := captureLogs(t)
+	client := &fakeChatClient{replies: []chatReply{
+		{toolCalls: fakeToolCall},
+		{response: "done"},
+	}}
+	phase := newThinkingPhaseWithTool(client, nil, &fakeTool{})
+
+	phase.Run(context.Background(), "hello", "")
+
+	llmCalls := logLines(t, buf, "llm call")
+	if len(llmCalls) != 2 {
+		t.Fatalf("got %d llm call lines, want 2", len(llmCalls))
+	}
+	wants := []struct {
+		round     float64
+		toolCalls float64
+		hasText   bool
+	}{{0, 1, false}, {1, 0, true}}
+	for i, want := range wants {
+		line := llmCalls[i]
+		requireNonNegativeInt(t, line, "duration_ms")
+		if got := requireNonNegativeInt(t, line, "round"); got != want.round {
+			t.Errorf("llm call %d round = %v, want %v", i, got, want.round)
+		}
+		if got := requireNonNegativeInt(t, line, "tool_calls"); got != want.toolCalls {
+			t.Errorf("llm call %d tool_calls = %v, want %v", i, got, want.toolCalls)
+		}
+		if got := line["has_text"]; got != want.hasText {
+			t.Errorf("llm call %d has_text = %v, want %v", i, got, want.hasText)
+		}
+	}
+
+	batches := logLines(t, buf, "tool batch")
+	if len(batches) != 1 {
+		t.Fatalf("got %d tool batch lines, want 1", len(batches))
+	}
+	requireNonNegativeInt(t, batches[0], "duration_ms")
+	if got := requireNonNegativeInt(t, batches[0], "round"); got != 0 {
+		t.Errorf("tool batch round = %v, want 0", got)
+	}
+	if got := requireNonNegativeInt(t, batches[0], "count"); got != 1 {
+		t.Errorf("tool batch count = %v, want 1", got)
 	}
 }

@@ -91,13 +91,18 @@ func (c *Controller) handleListeningEnd() {
 		return
 	}
 
+	c.speechEndedAt = time.Now()
+
 	transcriber := c.config.STT
 
 	if err := transcriber.SendAudioStop(); err != nil {
 		slog.Error("failed to send audio-stop", "error", err)
 	}
 
+	// Audio is streamed while the user speaks, so this wait is the transcription time.
+	sttStarted := time.Now()
 	transcript, err := transcriber.Recv()
+	c.sttMs = time.Since(sttStarted)
 	if err != nil {
 		slog.Error("error receiving transcript", "error", err)
 		transcriber.Close()
@@ -158,6 +163,7 @@ func (c *Controller) handleThinkingStart() {
 		return
 	}
 
+	c.inboxPutAt = time.Now()
 	c.phase = PhaseThinking
 	c.pendingID = msg.ID
 	c.thinkingTimer = time.NewTimer(c.config.ReplyTimeout)
@@ -174,6 +180,7 @@ func (c *Controller) handleReply(reply agent.Reply) {
 		return
 	}
 
+	c.replyReceivedAt = time.Now()
 	c.stopThinkingTimer()
 
 	if reply.Text == "" {
@@ -234,6 +241,10 @@ func (c *Controller) reset() {
 	c.pendingID = ""
 	c.transcript = ""
 	c.llmResponse = ""
+	c.speechEndedAt = time.Time{}
+	c.sttMs = 0
+	c.inboxPutAt = time.Time{}
+	c.replyReceivedAt = time.Time{}
 }
 
 func (c *Controller) handleReplyStart() {
@@ -261,8 +272,21 @@ func (c *Controller) handleReplyStart() {
 	}
 
 	c.ttsCleanup = cleanup
+	c.logVoiceTiming(time.Now())
 	c.reset()
 	slog.Info("reply phase completed")
+}
+
+// logVoiceTiming logs where the time of one voice exchange went. The total excludes the
+// end-of-speech silence window (VAD_MIN_SILENCE_MS) that precedes speechEndedAt, and the
+// device's own fetch and playback start that follow ttsEndSentAt.
+func (c *Controller) logVoiceTiming(ttsEndSentAt time.Time) {
+	slog.Info("voice timing",
+		slog.Int64("stt_ms", c.sttMs.Milliseconds()),
+		slog.Int64("agent_ms", c.replyReceivedAt.Sub(c.inboxPutAt).Milliseconds()),
+		slog.Int64("tts_ms", ttsEndSentAt.Sub(c.replyReceivedAt).Milliseconds()),
+		slog.Int64("total_ms", ttsEndSentAt.Sub(c.speechEndedAt).Milliseconds()),
+	)
 }
 
 func (c *Controller) handleIdleOrError() {
