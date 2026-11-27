@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,7 +43,7 @@ func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeA
 	for _, cfg := range cfgs {
 		session, tools, err := connectOne(ctx, client, cfg)
 		if err != nil {
-			slog.Warn("skipping MCP server", "server", cfg.Name, "error", err)
+			slog.Warn("skipping MCP server", "server", cfg.Name, "transport", transportName(cfg), "error", redact(cfg, err))
 			continue
 		}
 
@@ -87,4 +88,26 @@ func newTransport(cfg ServerConfig) sdk.Transport {
 	}
 
 	return &sdk.CommandTransport{Command: cmd}
+}
+
+func transportName(cfg ServerConfig) string {
+	if cfg.URL != "" {
+		return "http"
+	}
+
+	return "stdio"
+}
+
+// redact returns the error text with the URL, command and arguments replaced,
+// since they may carry tokens and the SDK echoes them in its errors.
+func redact(cfg ServerConfig, err error) string {
+	text := err.Error()
+	secrets := append([]string{cfg.URL, cfg.Command}, cfg.Args...)
+	for _, secret := range secrets {
+		if secret != "" {
+			text = strings.ReplaceAll(text, secret, "<redacted>")
+		}
+	}
+
+	return text
 }

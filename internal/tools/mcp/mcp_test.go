@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +187,35 @@ func TestConnect_SkipsUnreachableServer(t *testing.T) {
 
 	if len(servers) != 0 {
 		t.Errorf("Connect() returned %d servers, want 0", len(servers))
+	}
+}
+
+// Not parallel: it swaps the default logger.
+func TestConnect_ConnectFailureLogDoesNotLeakURL(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	servers, closeAll := Connect(context.Background(), []ServerConfig{
+		{Name: "leaky", URL: "http://127.0.0.1:1/mcp?token=SECRET123"},
+		{Name: "gone", Command: "/nonexistent-SECRET456", Args: []string{"--key=SECRET789"}},
+	})
+	defer closeAll()
+
+	if len(servers) != 0 {
+		t.Fatalf("Connect() returned %d servers, want 0", len(servers))
+	}
+
+	out := logs.String()
+	for _, want := range []string{"leaky", "gone"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log does not name server %q: %s", want, out)
+		}
+	}
+	for _, secret := range []string{"SECRET123", "SECRET456", "SECRET789"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log leaks %s: %s", secret, out)
+		}
 	}
 }
