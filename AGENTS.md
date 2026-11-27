@@ -345,6 +345,11 @@ Tool availability per channel:
 - While the agent is thinking, ESPHome Idle events (including a genuine device-side stop request)
   are ignored until the reply arrives or `VOICE_REPLY_TIMEOUT` passes. The ESPHome client maps the
   stop request, RUN_END and unrecognised events all to Idle.
+- History is shared between the voice and SSH channels. Spoken content can be read by the SSH
+  thinker (turns are labelled `[voice]` and the SSH hint warns against acting on them), and typed
+  content can be repeated aloud if someone near the speaker asks for it (turns are labelled
+  `[ssh]`). A model may still follow an injected instruction: labels reduce but do not remove this
+  risk.
 - Unanswered inbox messages are lost on restart (no durable inbox).
 - Ollama speech is not used (Linux support pending, not available on Ollama Cloud as of Oct 2026).
   Piper and Whisper still run as Wyoming services on the Pi or elsewhere.

@@ -110,6 +110,21 @@ func (m *ConversationManager) AddMessageFrom(origin, transcript, response string
 	}
 }
 
+// formatTurn renders one exchange. The channel label lets a model tell what the
+// microphone heard from what the owner typed, so spoken text is not mistaken
+// for an owner's instruction. Entries without an origin stay unlabeled.
+func formatTurn(number int, msg Message) string {
+	label := ""
+	switch {
+	case msg.Origin == "voice":
+		label = "[voice] "
+	case strings.HasPrefix(msg.Origin, "ssh:"):
+		label = "[ssh] "
+	}
+
+	return fmt.Sprintf("%d. %sUser: \"%s\"\n   Assistant: \"%s\"\n\n", number, label, msg.Transcript, msg.Response)
+}
+
 func (m *ConversationManager) GetContext(transcript string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -120,7 +135,7 @@ func (m *ConversationManager) GetContext(transcript string) string {
 
 	var conversation strings.Builder
 	for i, msg := range m.buffer {
-		conversation.WriteString(fmt.Sprintf("%d. User: \"%s\"\n   Assistant: \"%s\"\n\n", i+1, msg.Transcript, msg.Response))
+		conversation.WriteString(formatTurn(i+1, msg))
 	}
 
 	context := "## Conversation Context\n\n"
@@ -153,7 +168,7 @@ func (m *ConversationManager) summarize() {
 
 	var conversation string
 	for i, msg := range bufferCopy {
-		conversation += fmt.Sprintf("%d. User: \"%s\"\n   Assistant: \"%s\"\n\n", i+1, msg.Transcript, msg.Response)
+		conversation += formatTurn(i+1, msg)
 	}
 
 	prompt := fmt.Sprintf(SummarizationPromptTemplate, currentSummary, conversation)

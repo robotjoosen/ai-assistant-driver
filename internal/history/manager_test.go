@@ -346,8 +346,18 @@ func TestAddMessageFrom_SharedHistoryKeepsOrder(t *testing.T) {
 		}
 	}
 
-	if ctx := mgr.GetContext("now"); strings.Contains(ctx, "ssh:abc") {
-		t.Errorf("origin must not appear in history text, got %q", ctx)
+	ctx := mgr.GetContext("now")
+	for _, want := range []string{
+		"1. [voice] User: \"one\"",
+		"2. [ssh] User: \"two\"",
+		"3. User: \"three\"",
+	} {
+		if !strings.Contains(ctx, want) {
+			t.Errorf("history text missing %q, got %q", want, ctx)
+		}
+	}
+	if strings.Contains(ctx, "ssh:abc") || strings.Contains(ctx, "3. [") {
+		t.Errorf("session id or a label on a legacy entry leaked into history text: %q", ctx)
 	}
 }
 

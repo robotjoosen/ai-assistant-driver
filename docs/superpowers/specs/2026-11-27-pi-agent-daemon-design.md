@@ -121,7 +121,11 @@ SSH client -> unix socket ----+  (one worker, one history)   +-> SSH client(s)
   controller's call chain and is reused; it is not rewritten.
 - The result is recorded in the shared history, with the origin stored on
   each history message (backwards compatible with existing stored files),
-  then put on the outbox.
+  then put on the outbox. The history text shown to the model labels each
+  turn `[voice]` or `[ssh]` (legacy entries without an origin stay
+  unlabeled), and the SSH and voice hints warn about the other channel's
+  turns. Reason: a voice-originated instruction must not look like an owner's
+  typed instruction to the SSH thinker, which has every MCP tool.
 - A voice question that arrives while an SSH task is running waits. The
   device stays in its thinking state until it is that message's turn.
   Accepted for now.
@@ -254,7 +258,7 @@ native tools, shutdown handling.
   shown three routing options and did not object to this one.
 - Unix socket plus a `chat` subcommand rather than an SSH server in Go.
 - Unanswered messages are dropped on restart.
-- Origin is stored on each history message.
+- Origin is stored on each history message and shown as a `[voice]`/`[ssh]` label in the history text.
 - A reply timeout returns the device to idle.
 - MCP server failures are non-fatal.
 - Voice can use only MCP tools from servers flagged `voice: true`; SSH
