@@ -109,3 +109,22 @@ func TestSynthesizeToURL(t *testing.T) {
 		})
 	}
 }
+
+func TestSynthesizeToURL_RemovesWAVWhenServingFails(t *testing.T) {
+	audio := tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}
+	storage := t.TempDir()
+
+	_, _, err := SynthesizeToURL(context.Background(), fakeSynthesizer{audio: audio},
+		failingWAVServer{err: errors.New("boom")}, storage, "hello")
+	if err == nil {
+		t.Fatal("SynthesizeToURL() error = nil, want an error")
+	}
+
+	entries, err := os.ReadDir(storage)
+	if err != nil {
+		t.Fatalf("reading storage dir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("storage dir has %d files left, want 0", len(entries))
+	}
+}

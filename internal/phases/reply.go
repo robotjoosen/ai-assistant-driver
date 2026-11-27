@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
@@ -53,6 +54,10 @@ func SynthesizeToURL(
 
 	audioURL, cleanup, err := server.ServeWAV(wavPath)
 	if err != nil {
+		if removeErr := os.Remove(wavPath); removeErr != nil {
+			slog.Warn("failed to remove WAV file after serving failed", "path", wavPath, "error", removeErr)
+		}
+
 		return "", nil, fmt.Errorf("serving WAV file: %w", err)
 	}
 
