@@ -20,6 +20,9 @@ type Message struct {
 	Transcript string    `json:"transcript"`
 	Response   string    `json:"response"`
 	Timestamp  time.Time `json:"timestamp"`
+	// Origin is the channel that produced the message: "voice" or "ssh:<session>".
+	// It is stored only and never shown in GetContext. Empty for legacy entries.
+	Origin string `json:"origin,omitempty"`
 }
 
 type Storage struct {
@@ -66,10 +69,17 @@ func NewConversationManager(storagePath string, aiClient llm.Client) (*Conversat
 	return mgr, nil
 }
 
+// AddMessage records an exchange with no known origin.
 func (m *ConversationManager) AddMessage(transcript, response string) {
+	m.AddMessageFrom("", transcript, response)
+}
+
+// AddMessageFrom records an exchange and the channel it came from.
+func (m *ConversationManager) AddMessageFrom(origin, transcript, response string) {
 	m.mu.Lock()
 
 	msg := Message{
+		Origin:     origin,
 		Transcript: transcript,
 		Response:   response,
 		Timestamp:  time.Now().UTC(),

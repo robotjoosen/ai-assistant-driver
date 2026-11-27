@@ -297,3 +297,85 @@ func TestConversationManager_GetSummary(t *testing.T) {
 		t.Errorf("expected 'Test summary', got %q", returnedSummary)
 	}
 }
+
+func TestAddMessageFrom_StoresOriginAndPersists(t *testing.T) {
+	tempDir := t.TempDir()
+
+	mgr, err := NewConversationManager(tempDir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	mgr.AddMessageFrom("voice", "Hello", "Hi there!")
+
+	mgr2, err := NewConversationManager(tempDir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error on reload: %v", err)
+	}
+
+	if len(mgr2.buffer) != 1 {
+		t.Fatalf("expected buffer length 1, got %d", len(mgr2.buffer))
+	}
+
+	if mgr2.buffer[0].Origin != "voice" {
+		t.Errorf("expected origin 'voice', got %q", mgr2.buffer[0].Origin)
+	}
+}
+
+func TestAddMessageFrom_SharedHistoryKeepsOrder(t *testing.T) {
+	mgr, err := NewConversationManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	mgr.AddMessageFrom("voice", "one", "r1")
+	mgr.AddMessageFrom("ssh:abc", "two", "r2")
+	mgr.AddMessage("three", "r3")
+
+	wantOrigins := []string{"voice", "ssh:abc", ""}
+	wantTranscripts := []string{"one", "two", "three"}
+
+	if len(mgr.buffer) != len(wantOrigins) {
+		t.Fatalf("expected %d messages, got %d", len(wantOrigins), len(mgr.buffer))
+	}
+
+	for i, msg := range mgr.buffer {
+		if msg.Origin != wantOrigins[i] || msg.Transcript != wantTranscripts[i] {
+			t.Errorf("message %d: got origin %q transcript %q, want %q %q",
+				i, msg.Origin, msg.Transcript, wantOrigins[i], wantTranscripts[i])
+		}
+	}
+
+	if ctx := mgr.GetContext("now"); strings.Contains(ctx, "ssh:abc") {
+		t.Errorf("origin must not appear in history text, got %q", ctx)
+	}
+}
+
+func TestLoad_FileWithoutOriginStillLoads(t *testing.T) {
+	tempDir := t.TempDir()
+
+	oldJSON := `{
+  "summary": "old",
+  "messages": [
+    {"transcript": "Hello", "response": "Hi", "timestamp": "2026-01-01T00:00:00Z"}
+  ],
+  "totalMessageCount": 1
+}`
+	path := filepath.Join(tempDir, "conversation_history.json")
+	if err := os.WriteFile(path, []byte(oldJSON), 0644); err != nil {
+		t.Fatalf("failed to write fixture: %v", err)
+	}
+
+	mgr, err := NewConversationManager(tempDir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(mgr.buffer) != 1 {
+		t.Fatalf("expected buffer length 1, got %d", len(mgr.buffer))
+	}
+
+	if mgr.buffer[0].Origin != "" || mgr.buffer[0].Transcript != "Hello" {
+		t.Errorf("unexpected loaded message: %+v", mgr.buffer[0])
+	}
+}
