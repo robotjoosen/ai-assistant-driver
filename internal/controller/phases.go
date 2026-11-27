@@ -134,7 +134,7 @@ func (c *Controller) handleThinkingStart() {
 	slog.Info("thinking phase started", "transcript", c.transcript)
 
 	thinkingPhase := phases.NewThinkingPhase(c.config.LLMClient, c.config.HistoryManager, c.config.ToolExecutor)
-	response := thinkingPhase.Run(context.Background(), c.transcript)
+	response := thinkingPhase.Run(context.Background(), c.transcript, "")
 
 	if response == "" {
 		slog.Error("no response from LLM")

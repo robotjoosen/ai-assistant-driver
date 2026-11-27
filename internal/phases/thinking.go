@@ -11,6 +11,9 @@ import (
 
 const ErrorResponse = "Sorry, I couldn't process that request."
 
+// MaxToolRounds caps the tool-call rounds per request so a looping model cannot hang the worker.
+const MaxToolRounds = 8
+
 type ThinkingPhase struct {
 	llmClient      llm.Client
 	historyManager *history.ConversationManager
@@ -25,10 +28,20 @@ func NewThinkingPhase(llmClient llm.Client, historyManager *history.Conversation
 	}
 }
 
-func (p *ThinkingPhase) Run(ctx context.Context, transcript string) string {
+// Run asks the model for a reply to transcript. The hint, an instruction specific to the
+// channel the reply goes to, is prepended to the conversation context.
+func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string {
 	var conversationContext string
 	if p.historyManager != nil {
 		conversationContext = p.historyManager.GetContext(transcript)
+	}
+
+	if hint != "" {
+		if conversationContext == "" {
+			conversationContext = hint
+		} else {
+			conversationContext = hint + "\n\n" + conversationContext
+		}
 	}
 
 	tools := p.toolExecutor.GetTools()
@@ -39,7 +52,12 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript string) string {
 		return ErrorResponse
 	}
 
-	for len(toolCalls) > 0 && len(response) == 0 {
+	for round := 0; len(toolCalls) > 0 && len(response) == 0; round++ {
+		if round >= MaxToolRounds {
+			slog.Warn("tool round limit reached", "max_rounds", MaxToolRounds)
+			return ErrorResponse
+		}
+
 		slog.Info("tool calls detected", "count", len(toolCalls))
 
 		results := p.toolExecutor.ExecuteAll(ctx, toolCalls)
