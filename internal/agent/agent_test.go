@@ -239,12 +239,14 @@ func TestAgent_MessageTimeoutFreesWorker(t *testing.T) {
 }
 
 func TestAgent_MessageDeadlineShortensTimeout(t *testing.T) {
-	h := startAgent(t, testDeadline)
+	// The timeout is far above the 5 s wait for a reply, so only the message
+	// deadline can produce one in time; 200 ms leaves room for a slow dequeue.
+	h := startAgent(t, 30*time.Second)
 	h.voice.respond = func(ctx context.Context, text string) string {
 		<-ctx.Done()
 		return "timed out"
 	}
-	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "q", Deadline: time.Now().Add(20 * time.Millisecond)})
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "q", Deadline: time.Now().Add(200 * time.Millisecond)})
 
 	if ex := h.outbox.next(t); ex.Reply.Text != "timed out" {
 		t.Fatalf("reply = %q, want timed out", ex.Reply.Text)
