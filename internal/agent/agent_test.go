@@ -1,0 +1,265 @@
+package agent
+
+import (
+	"context"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// testDeadline bounds every wait so a broken worker fails the test instead of hanging it.
+const testDeadline = 5 * time.Second
+
+type thinkCall struct {
+	text string
+	hint string
+}
+
+// fakeThinker records calls and fails the test if it is re-entered.
+type fakeThinker struct {
+	t       *testing.T
+	active  atomic.Int32
+	mu      sync.Mutex
+	calls   []thinkCall
+	respond func(ctx context.Context, text string) string
+}
+
+func (f *fakeThinker) Run(ctx context.Context, text, hint string) string {
+	if f.active.Add(1) != 1 {
+		f.t.Error("thinker re-entered: messages ran concurrently")
+	}
+	defer f.active.Add(-1)
+
+	f.mu.Lock()
+	f.calls = append(f.calls, thinkCall{text: text, hint: hint})
+	f.mu.Unlock()
+
+	if f.respond != nil {
+		return f.respond(ctx, text)
+	}
+	return "re: " + text
+}
+
+func (f *fakeThinker) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+type recordCall struct {
+	origin, transcript, response string
+}
+
+type fakeRecorder struct {
+	mu    sync.Mutex
+	calls []recordCall
+}
+
+func (r *fakeRecorder) AddMessageFrom(origin, transcript, response string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, recordCall{origin, transcript, response})
+}
+
+func (r *fakeRecorder) snapshot() []recordCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]recordCall(nil), r.calls...)
+}
+
+// fakeOutbox publishes every sent exchange on a channel so tests can wait for it.
+type fakeOutbox struct {
+	sent chan Exchange
+}
+
+func newFakeOutbox() *fakeOutbox {
+	return &fakeOutbox{sent: make(chan Exchange, 16)}
+}
+
+func (o *fakeOutbox) Send(_ context.Context, ex Exchange) error {
+	o.sent <- ex
+	return nil
+}
+
+func (o *fakeOutbox) next(t *testing.T) Exchange {
+	t.Helper()
+	select {
+	case ex := <-o.sent:
+		return ex
+	case <-time.After(testDeadline):
+		t.Fatal("timed out waiting for an exchange")
+		return Exchange{}
+	}
+}
+
+type harness struct {
+	inbox    *ChannelInbox
+	outbox   *fakeOutbox
+	recorder *fakeRecorder
+	voice    *fakeThinker
+	ssh      *fakeThinker
+	done     chan struct{}
+	stop     context.CancelFunc
+}
+
+func startAgent(t *testing.T, timeout time.Duration) *harness {
+	t.Helper()
+	h := &harness{
+		inbox:    NewChannelInbox(16),
+		outbox:   newFakeOutbox(),
+		recorder: &fakeRecorder{},
+		voice:    &fakeThinker{t: t},
+		ssh:      &fakeThinker{t: t},
+		done:     make(chan struct{}),
+	}
+	a := New(Config{
+		Inbox:          h.inbox,
+		Outbox:         h.outbox,
+		Thinkers:       map[Channel]Thinker{ChannelVoice: h.voice, ChannelSSH: h.ssh},
+		Hints:          map[Channel]string{ChannelVoice: VoiceHint, ChannelSSH: SSHHint},
+		Recorder:       h.recorder,
+		MessageTimeout: timeout,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stop = cancel
+	go func() {
+		defer close(h.done)
+		a.Run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-h.done:
+		case <-time.After(testDeadline):
+			t.Error("Run did not return after cancel")
+		}
+	})
+	return h
+}
+
+func (h *harness) put(t *testing.T, msg Message) {
+	t.Helper()
+	if err := h.inbox.Put(msg); err != nil {
+		t.Fatalf("Put() error = %v", err)
+	}
+}
+
+func TestAgent_ProcessesMessagesInOrder(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "first"})
+	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "second"})
+
+	first, second := h.outbox.next(t), h.outbox.next(t)
+	if first.Reply.Text != "re: first" || second.Reply.Text != "re: second" {
+		t.Fatalf("replies = %q, %q, want first then second", first.Reply.Text, second.Reply.Text)
+	}
+	if first.Reply.InReplyTo != "1" || second.Reply.InReplyTo != "2" {
+		t.Fatalf("InReplyTo = %q, %q, want 1 and 2", first.Reply.InReplyTo, second.Reply.InReplyTo)
+	}
+}
+
+func TestAgent_SharesOneHistoryAcrossChannels(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "spoken"})
+	h.put(t, Message{ID: "2", Origin: sshOrigin, Text: "typed"})
+	h.outbox.next(t)
+	h.outbox.next(t)
+
+	got := h.recorder.snapshot()
+	want := []recordCall{
+		{"voice", "spoken", "re: spoken"},
+		{"ssh:s1", "typed", "re: typed"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("recorded %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("record %d = %v, want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAgent_UsesChannelThinkerAndHint(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "spoken"})
+	h.put(t, Message{ID: "2", Origin: sshOrigin, Text: "typed"})
+	h.outbox.next(t)
+	h.outbox.next(t)
+
+	if len(h.voice.calls) != 1 || h.voice.calls[0] != (thinkCall{"spoken", VoiceHint}) {
+		t.Errorf("voice thinker calls = %v, want one spoken call with VoiceHint", h.voice.calls)
+	}
+	if len(h.ssh.calls) != 1 || h.ssh.calls[0] != (thinkCall{"typed", SSHHint}) {
+		t.Errorf("ssh thinker calls = %v, want one typed call with SSHHint", h.ssh.calls)
+	}
+}
+
+func TestAgent_SkipsExpiredMessage(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "stale", Deadline: time.Now().Add(-time.Minute)})
+	// The live message is processed after the stale one, so once it is out the stale one was handled.
+	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "live"})
+
+	ex := h.outbox.next(t)
+	if ex.Message.ID != "2" {
+		t.Fatalf("first exchange is message %q, want 2", ex.Message.ID)
+	}
+	if n := h.voice.callCount(); n != 1 {
+		t.Errorf("thinker called %d times, want 1", n)
+	}
+	if got := h.recorder.snapshot(); len(got) != 1 || got[0].transcript != "live" {
+		t.Errorf("recorded %v, want only the live message", got)
+	}
+	select {
+	case ex := <-h.outbox.sent:
+		t.Errorf("unexpected extra exchange %v", ex)
+	default:
+	}
+}
+
+func TestAgent_MessageTimeoutFreesWorker(t *testing.T) {
+	h := startAgent(t, 20*time.Millisecond)
+	h.voice.respond = func(ctx context.Context, text string) string {
+		if text == "hang" {
+			<-ctx.Done()
+			return "timed out"
+		}
+		return "re: " + text
+	}
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "hang"})
+	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "next"})
+
+	first, second := h.outbox.next(t), h.outbox.next(t)
+	if first.Reply.Text != "timed out" || second.Reply.Text != "re: next" {
+		t.Fatalf("replies = %q, %q, want timed out then re: next", first.Reply.Text, second.Reply.Text)
+	}
+}
+
+func TestAgent_MessageDeadlineShortensTimeout(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.voice.respond = func(ctx context.Context, text string) string {
+		<-ctx.Done()
+		return "timed out"
+	}
+	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "q", Deadline: time.Now().Add(20 * time.Millisecond)})
+
+	if ex := h.outbox.next(t); ex.Reply.Text != "timed out" {
+		t.Fatalf("reply = %q, want timed out", ex.Reply.Text)
+	}
+}
+
+func TestAgent_DropsMessageWithoutThinker(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: Origin{Channel: "unknown"}, Text: "lost"})
+	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "kept"})
+
+	if ex := h.outbox.next(t); ex.Message.ID != "2" {
+		t.Fatalf("first exchange is message %q, want 2", ex.Message.ID)
+	}
+	if got := h.recorder.snapshot(); len(got) != 1 {
+		t.Errorf("recorded %v, want only the kept message", got)
+	}
+}
