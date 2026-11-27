@@ -392,6 +392,39 @@ func TestController_NewListeningClearsPlaybackTimer(t *testing.T) {
 	}
 }
 
+func TestController_NewListeningCleansUpPendingPlayback(t *testing.T) {
+	c, commands, wavServer := spokenReplyController(t, time.Minute)
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times when listening started, want 1", got)
+	}
+	if c.ttsCleanup != nil {
+		t.Error("ttsCleanup still set after a new listening phase started")
+	}
+
+	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
+
+	if hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("a late media player idle ended the new exchange")
+	}
+	if got := wavServer.cleanups.Load(); got != 1 {
+		t.Errorf("cleanup ran %d times in total, want 1", got)
+	}
+}
+
+func TestController_PlaybackTimeoutWithoutPendingCleanupSendsNothing(t *testing.T) {
+	commands := make(chan esphome.Command, 4)
+	c := New(Config{}, nil, nil, nil, commands, nil)
+
+	c.handlePlaybackTimeout()
+
+	if hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("playback timeout sent CommandVoiceAssistantEnd with no pending playback")
+	}
+}
+
 func TestController_DeliverHonoursContext(t *testing.T) {
 	c := New(Config{}, nil, nil, nil, make(chan esphome.Command, 1), nil)
 	if err := c.Deliver(context.Background(), agent.Reply{}); err != nil {

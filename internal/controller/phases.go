@@ -80,7 +80,13 @@ func (c *Controller) handleListeningStart() {
 	transcriber.Reset()
 	transcriber.ResetVAD()
 
+	// A new listening phase means the previous reply's playback is over.
 	c.stopPlaybackTimer()
+	if c.ttsCleanup != nil {
+		c.ttsCleanup()
+		c.ttsCleanup = nil
+	}
+
 	c.phase = PhaseListening
 	slog.Info("listening phase started")
 
@@ -256,13 +262,16 @@ func (c *Controller) stopPlaybackTimer() {
 func (c *Controller) handlePlaybackTimeout() {
 	c.playbackTimer = nil
 
+	// No pending cleanup means playback already ended, so the session end was sent.
+	if c.ttsCleanup == nil {
+		return
+	}
+
 	slog.Warn("media player did not report idle, ending voice session",
 		"timeout", c.config.PlaybackTimeout)
 
-	if c.ttsCleanup != nil {
-		c.ttsCleanup()
-		c.ttsCleanup = nil
-	}
+	c.ttsCleanup()
+	c.ttsCleanup = nil
 
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
