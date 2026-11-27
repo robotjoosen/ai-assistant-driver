@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -190,20 +191,20 @@ func main() {
 	<-shutdownMgr.Done()
 }
 
-// parseChatFlags parses the arguments after "chat" and reports whether
-// --speak was given.
-func parseChatFlags(args []string) (speak bool, err error) {
-	const usage = "usage: ai-assistant-driver chat [--speak]"
+const chatUsage = "usage: ai-assistant-driver chat [--speak]"
 
+// parseChatFlags parses the arguments after "chat" and reports whether
+// --speak was given. For -h/--help the error wraps flag.ErrHelp.
+func parseChatFlags(args []string) (speak bool, err error) {
 	flags := flag.NewFlagSet("chat", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&speak, "speak", false, "also speak replies on the device")
 
 	if err := flags.Parse(args); err != nil {
-		return false, fmt.Errorf("%w (%s)", err, usage)
+		return false, fmt.Errorf("%w (%s)", err, chatUsage)
 	}
 	if flags.NArg() > 0 {
-		return false, fmt.Errorf("unexpected argument %q (%s)", flags.Arg(0), usage)
+		return false, fmt.Errorf("unexpected argument %q (%s)", flags.Arg(0), chatUsage)
 	}
 
 	return speak, nil
@@ -212,6 +213,11 @@ func parseChatFlags(args []string) (speak bool, err error) {
 // runChat runs the interactive chat client until stdin ends or the user interrupts.
 func runChat(args []string) error {
 	speak, err := parseChatFlags(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Println(chatUsage)
+
+		return nil
+	}
 	if err != nil {
 		return err
 	}

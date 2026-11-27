@@ -532,7 +532,7 @@ func (f speakFixture) line(t *testing.T) string {
 }
 
 func TestRunClient_SpeakCommandIsNotSentAsMessage(t *testing.T) {
-	for _, command := range []string{"/speak on", "  /SPEAK   On  "} {
+	for _, command := range []string{"/speak on", "  /SPEAK   On  ", "/SPEAK   On"} {
 		t.Run(strings.TrimSpace(command), func(t *testing.T) {
 			inbox := newFakeInbox()
 			_, path := startServer(t, inbox)
@@ -588,9 +588,9 @@ func TestRunClient_SpeakWithoutArgumentPrintsUsage(t *testing.T) {
 	_, path := startServer(t, inbox)
 	client := runClientFixture(t, path, false)
 
-	client.write(t, "/speak\n/speak maybe\n/speak on off\nhello\n")
+	client.write(t, "/speak\n/speak maybe\nhello\n")
 
-	for range 3 {
+	for range 2 {
 		if got := client.line(t); got != "usage: /speak on|off" {
 			t.Errorf("output = %q, want the usage line", got)
 		}
@@ -598,6 +598,21 @@ func TestRunClient_SpeakWithoutArgumentPrintsUsage(t *testing.T) {
 	msg := inbox.receive(t)
 	if msg.Text != "hello" || msg.Speak {
 		t.Errorf("first message = %+v, want plain hello without Speak", msg)
+	}
+}
+
+func TestRunClient_SpeakWithExtraWordsIsAMessage(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := runClientFixture(t, path, false)
+
+	client.write(t, "/speak on please turn the light on\n/speak on off\n")
+
+	for _, want := range []string{"/speak on please turn the light on", "/speak on off"} {
+		msg := inbox.receive(t)
+		if msg.Text != want || msg.Speak {
+			t.Errorf("message = %+v, want %q without Speak", msg, want)
+		}
 	}
 }
 

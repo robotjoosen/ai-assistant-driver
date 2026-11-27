@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"flag"
+	"testing"
+)
 
 func TestParseChatFlags(t *testing.T) {
 	tests := []struct {
@@ -25,6 +29,27 @@ func TestParseChatFlags(t *testing.T) {
 			}
 			if speak != tt.wantSpeak {
 				t.Errorf("parseChatFlags(%v) speak = %v, want %v", tt.args, speak, tt.wantSpeak)
+			}
+		})
+	}
+}
+
+func TestParseChatFlags_HelpIsNotAFailure(t *testing.T) {
+	tests := []struct {
+		name     string
+		args     []string
+		wantHelp bool
+	}{
+		{"short", []string{"-h"}, true},
+		{"long", []string{"--help"}, true},
+		{"unknown_flag", []string{"--loud"}, false},
+		{"no_args", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parseChatFlags(tt.args)
+			if got := errors.Is(err, flag.ErrHelp); got != tt.wantHelp {
+				t.Errorf("parseChatFlags(%v) help = %v (err %v), want %v", tt.args, got, err, tt.wantHelp)
 			}
 		})
 	}

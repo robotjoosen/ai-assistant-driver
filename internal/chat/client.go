@@ -14,12 +14,14 @@ import (
 // speakUsage is printed locally for a malformed /speak command.
 const speakUsage = "usage: /speak on|off"
 
-// parseSpeakCommand recognises the /speak command. It reports whether line is
-// one; for a well-formed command it returns the speak frame, else a nil frame
-// (the caller prints the usage).
+// parseSpeakCommand recognises the /speak command. A line of exactly two words,
+// "/speak on" or "/speak off" (any case), is the command and yields its frame.
+// A lone "/speak" or "/speak <other word>" is a malformed command: isSpeak is
+// true and frame nil, so the caller prints the usage. Any longer line, even one
+// starting with /speak, is an ordinary message.
 func parseSpeakCommand(line string) (frame *Frame, isSpeak bool) {
 	fields := strings.Fields(strings.ToLower(line))
-	if len(fields) == 0 || fields[0] != "/speak" {
+	if len(fields) == 0 || len(fields) > 2 || fields[0] != "/speak" {
 		return nil, false
 	}
 	if len(fields) == 2 && (fields[1] == "on" || fields[1] == "off") {
@@ -32,7 +34,8 @@ func parseSpeakCommand(line string) (frame *Frame, isSpeak bool) {
 // RunClient connects to the daemon's socket, sends each non-blank line of in as
 // a message and prints what comes back to out. A "/speak on|off" line toggles
 // spoken replies for the session instead of being sent as a message; speak
-// starts the session with them on. It returns nil when in ends or ctx is done.
+// starts the session with them on. out must tolerate concurrent single-line
+// writes (os.Stdout and io.Pipe do). It returns nil when in ends or ctx is done.
 func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writer, speak bool) error {
 	var dialer net.Dialer
 
