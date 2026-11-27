@@ -58,6 +58,10 @@ type session struct {
 	out  chan Frame
 	done chan struct{}
 	once sync.Once
+
+	// speak is whether this session's replies are also spoken. Only the read loop
+	// writes it; atomic keeps it safe regardless.
+	speak atomic.Bool
 }
 
 func (s *session) close() {
@@ -289,6 +293,11 @@ func (s *Server) readLoop(sess *session) {
 
 			continue
 		}
+		if frame.Kind == KindSpeak {
+			handleSpeak(sess, frame.Text)
+
+			continue
+		}
 		if frame.Kind != KindMessage {
 			sess.enqueue(Frame{Kind: KindError, Text: fmt.Sprintf("unexpected frame kind %q", frame.Kind)})
 
@@ -302,6 +311,7 @@ func (s *Server) readLoop(sess *session) {
 			ID:     agent.NewMessageID(),
 			Origin: agent.Origin{Channel: agent.ChannelSSH, Session: sess.id},
 			Text:   frame.Text,
+			Speak:  sess.speak.Load(),
 			At:     time.Now(),
 		}
 		if err := s.inbox.Put(msg); err != nil {
@@ -311,6 +321,18 @@ func (s *Server) readLoop(sess *session) {
 
 	if err := scanner.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
 		slog.Warn("reading chat client", "session", sess.id, "error", err)
+	}
+}
+
+// handleSpeak applies a speak frame to sess and answers with a notice, or with
+// an error frame (changing nothing) for any value but "on" or "off".
+func handleSpeak(sess *session, value string) {
+	switch value {
+	case "on", "off":
+		sess.speak.Store(value == "on")
+		sess.enqueue(Frame{Kind: KindNotice, Text: "speak: " + value})
+	default:
+		sess.enqueue(Frame{Kind: KindError, Text: "usage: speak on|off"})
 	}
 }
 

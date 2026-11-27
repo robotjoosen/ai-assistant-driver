@@ -18,12 +18,17 @@ const maxLineBytes = 1 << 20
 const (
 	// KindMessage is sent by the client: Text is what the user typed.
 	KindMessage = "message"
+	// KindSpeak is sent by the client to turn spoken replies on or off for its
+	// session: Text is "on" or "off".
+	KindSpeak = "speak"
 	// KindReply is the agent's answer to a typed message.
 	KindReply = "reply"
 	// KindVoice mirrors a voice exchange: User is what was said, Text the answer.
 	KindVoice = "voice"
 	// KindError reports a problem to the client.
 	KindError = "error"
+	// KindNotice is a short human-readable status, such as the answer to a speak frame.
+	KindNotice = "notice"
 )
 
 // Frame is one JSON object per line on the socket.

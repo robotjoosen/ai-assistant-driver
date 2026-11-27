@@ -301,7 +301,11 @@ and `LLM_MODEL` are required.
 ### SSH chat (`ai-assistant-driver chat`)
 
 Log in to the machine that runs the daemon and run `ai-assistant-driver chat`. Each line you type
-is sent to the agent and the typed reply is printed (it is not spoken). Voice exchanges appear in
+is sent to the agent and the typed reply is printed. Nothing is spoken unless the session opted in:
+type `/speak on` (and `/speak off` to stop) or start with `ai-assistant-driver chat --speak`. While
+it is on, replies are also played on the device as announcements; they are queued while the device
+is busy and dropped after `SPEAK_QUEUE_TIMEOUT` (default 30 s). Each session decides for itself;
+the daemon confirms with a `* speak: on` or `* speak: off` line. Voice exchanges appear in
 the session as `[voice] you: ...` and `[voice] agent: ...` lines. The client exits when the daemon
 closes the connection; run it again once the daemon is back.
 

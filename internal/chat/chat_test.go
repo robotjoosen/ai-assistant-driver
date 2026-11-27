@@ -139,6 +139,15 @@ func (c *testClient) send(t *testing.T, text string) {
 	c.sendRaw(t, string(line)+"\n")
 }
 
+func (c *testClient) sendFrame(t *testing.T, frame Frame) {
+	t.Helper()
+	line, err := json.Marshal(frame)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	c.sendRaw(t, string(line)+"\n")
+}
+
 func (c *testClient) next(t *testing.T) Frame {
 	t.Helper()
 	select {
@@ -402,7 +411,7 @@ func TestRunClient_PrintsReplyAndVoiceLines(t *testing.T) {
 	outRead, outWrite := io.Pipe()
 	runDone := make(chan error, 1)
 	go func() {
-		err := RunClient(ctx, path, inRead, outWrite)
+		err := RunClient(ctx, path, inRead, outWrite, false)
 		if closeErr := outWrite.Close(); closeErr != nil {
 			t.Errorf("closing output: %v", closeErr)
 		}
@@ -448,6 +457,257 @@ func TestRunClient_PrintsReplyAndVoiceLines(t *testing.T) {
 		}
 	case <-time.After(testDeadline):
 		t.Fatal("RunClient did not return after input EOF")
+	}
+}
+
+// speakFixture is a running client wired to pipes: write lines to in, read the
+// printed lines from out.
+type speakFixture struct {
+	in  io.Writer
+	out chan string
+}
+
+func runClientFixture(t *testing.T, path string, speak bool) speakFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), testDeadline)
+	inRead, inWrite := io.Pipe()
+	outRead, outWrite := io.Pipe()
+	runDone := make(chan error, 1)
+	go func() {
+		err := RunClient(ctx, path, inRead, outWrite, speak)
+		if closeErr := outWrite.Close(); closeErr != nil {
+			t.Errorf("closing output: %v", closeErr)
+		}
+		runDone <- err
+	}()
+
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(outRead)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+	}()
+
+	t.Cleanup(func() {
+		if err := inWrite.Close(); err != nil {
+			t.Errorf("closing input: %v", err)
+		}
+		select {
+		case err := <-runDone:
+			if err != nil {
+				t.Errorf("RunClient: %v", err)
+			}
+		case <-time.After(testDeadline):
+			t.Error("RunClient did not return after input EOF")
+		}
+		cancel()
+	})
+
+	return speakFixture{in: inWrite, out: lines}
+}
+
+func (f speakFixture) write(t *testing.T, text string) {
+	t.Helper()
+	if _, err := io.WriteString(f.in, text); err != nil {
+		t.Fatalf("writing input: %v", err)
+	}
+}
+
+func (f speakFixture) line(t *testing.T) string {
+	t.Helper()
+	select {
+	case line, ok := <-f.out:
+		if !ok {
+			t.Fatal("output closed before a line arrived")
+		}
+
+		return line
+	case <-time.After(testDeadline):
+		t.Fatal("no output line arrived")
+
+		return ""
+	}
+}
+
+func TestRunClient_SpeakCommandIsNotSentAsMessage(t *testing.T) {
+	for _, command := range []string{"/speak on", "  /SPEAK   On  "} {
+		t.Run(strings.TrimSpace(command), func(t *testing.T) {
+			inbox := newFakeInbox()
+			_, path := startServer(t, inbox)
+			client := runClientFixture(t, path, false)
+
+			client.write(t, command+"\nhello\n")
+
+			if got := client.line(t); got != "* speak: on" {
+				t.Errorf("output = %q, want the notice", got)
+			}
+			msg := inbox.receive(t)
+			if msg.Text != "hello" {
+				t.Errorf("first message = %q, want hello (the command must not be a message)", msg.Text)
+			}
+			if !msg.Speak {
+				t.Error("message after /speak on should have Speak set")
+			}
+		})
+	}
+}
+
+func TestRunClient_InitialSpeakSentFirst(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := runClientFixture(t, path, true)
+
+	client.write(t, "hello\n")
+
+	if got := client.line(t); got != "* speak: on" {
+		t.Errorf("output = %q, want the notice", got)
+	}
+	if msg := inbox.receive(t); !msg.Speak {
+		t.Error("first message should carry Speak after an initial speak on")
+	}
+}
+
+func TestRunClient_UnknownSlashLineIsAMessage(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := runClientFixture(t, path, false)
+
+	client.write(t, "/help\n/speakers on\n")
+
+	for _, want := range []string{"/help", "/speakers on"} {
+		if msg := inbox.receive(t); msg.Text != want {
+			t.Errorf("message = %q, want %q", msg.Text, want)
+		}
+	}
+}
+
+func TestRunClient_SpeakWithoutArgumentPrintsUsage(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := runClientFixture(t, path, false)
+
+	client.write(t, "/speak\n/speak maybe\n/speak on off\nhello\n")
+
+	for range 3 {
+		if got := client.line(t); got != "usage: /speak on|off" {
+			t.Errorf("output = %q, want the usage line", got)
+		}
+	}
+	msg := inbox.receive(t)
+	if msg.Text != "hello" || msg.Speak {
+		t.Errorf("first message = %+v, want plain hello without Speak", msg)
+	}
+}
+
+func TestServer_MessageCarriesSpeakFalseByDefault(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+
+	dial(t, path).send(t, "hi")
+
+	if msg := inbox.receive(t); msg.Speak {
+		t.Error("Speak should default to false")
+	}
+}
+
+func TestServer_SpeakOnSetsFlagForLaterMessages(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := dial(t, path)
+
+	client.send(t, "before")
+	client.sendFrame(t, Frame{Kind: KindSpeak, Text: "on"})
+	client.send(t, "after")
+
+	if msg := inbox.receive(t); msg.Speak {
+		t.Error("message before speak on should not be spoken")
+	}
+	if msg := inbox.receive(t); !msg.Speak {
+		t.Error("message after speak on should be spoken")
+	}
+}
+
+func TestServer_SpeakOffClearsFlag(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	client := dial(t, path)
+
+	client.sendFrame(t, Frame{Kind: KindSpeak, Text: "on"})
+	client.sendFrame(t, Frame{Kind: KindSpeak, Text: "off"})
+	client.send(t, "quiet")
+
+	if msg := inbox.receive(t); msg.Speak {
+		t.Error("message after speak off should not be spoken")
+	}
+}
+
+func TestServer_SpeakIsPerSession(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+	clientA, sessionA := connect(t, path, inbox)
+	clientB, sessionB := connect(t, path, inbox)
+
+	clientA.sendFrame(t, Frame{Kind: KindSpeak, Text: "on"})
+	if got := clientA.next(t); got.Kind != KindNotice {
+		t.Fatalf("frame = %+v, want a notice", got)
+	}
+	clientA.send(t, "from A")
+	clientB.send(t, "from B")
+
+	spoken := map[string]bool{}
+	for range 2 {
+		msg := inbox.receive(t)
+		spoken[msg.Origin.Session] = msg.Speak
+	}
+	if !spoken[sessionA] {
+		t.Error("session A opted in but its message is not spoken")
+	}
+	if spoken[sessionB] {
+		t.Error("session B never opted in but its message is spoken")
+	}
+}
+
+func TestServer_SpeakBadValueSendsError(t *testing.T) {
+	for _, value := range []string{"", "maybe", "ON"} {
+		t.Run("value_"+value, func(t *testing.T) {
+			inbox := newFakeInbox()
+			_, path := startServer(t, inbox)
+			client := dial(t, path)
+
+			client.sendFrame(t, Frame{Kind: KindSpeak, Text: value})
+			got := client.next(t)
+			if got.Kind != KindError || !strings.Contains(got.Text, "speak on|off") {
+				t.Errorf("frame = %+v, want an error with a usage hint", got)
+			}
+
+			client.send(t, "hi")
+			if msg := inbox.receive(t); msg.Speak {
+				t.Error("a bad speak value must not change the flag")
+			}
+		})
+	}
+}
+
+func TestServer_SpeakSendsNotice(t *testing.T) {
+	tests := []struct{ value, want string }{
+		{"on", "speak: on"},
+		{"off", "speak: off"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			inbox := newFakeInbox()
+			_, path := startServer(t, inbox)
+			client := dial(t, path)
+
+			client.sendFrame(t, Frame{Kind: KindSpeak, Text: tt.value})
+
+			got := client.next(t)
+			if got.Kind != KindNotice || got.Text != tt.want {
+				t.Errorf("frame = %+v, want notice %q", got, tt.want)
+			}
+		})
 	}
 }
 

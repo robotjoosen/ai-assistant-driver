@@ -11,10 +11,29 @@ import (
 	"strings"
 )
 
+// speakUsage is printed locally for a malformed /speak command.
+const speakUsage = "usage: /speak on|off"
+
+// parseSpeakCommand recognises the /speak command. It reports whether line is
+// one; for a well-formed command it returns the speak frame, else a nil frame
+// (the caller prints the usage).
+func parseSpeakCommand(line string) (frame *Frame, isSpeak bool) {
+	fields := strings.Fields(strings.ToLower(line))
+	if len(fields) == 0 || fields[0] != "/speak" {
+		return nil, false
+	}
+	if len(fields) == 2 && (fields[1] == "on" || fields[1] == "off") {
+		return &Frame{Kind: KindSpeak, Text: fields[1]}, true
+	}
+
+	return nil, true
+}
+
 // RunClient connects to the daemon's socket, sends each non-blank line of in as
-// a message and prints what comes back to out. It returns nil when in ends or
-// ctx is done.
-func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writer) error {
+// a message and prints what comes back to out. A "/speak on|off" line toggles
+// spoken replies for the session instead of being sent as a message; speak
+// starts the session with them on. It returns nil when in ends or ctx is done.
+func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writer, speak bool) error {
 	var dialer net.Dialer
 
 	conn, err := dialer.DialContext(ctx, "unix", socketPath)
@@ -44,6 +63,12 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 
 	encoder := json.NewEncoder(conn)
 	runErr := func() error {
+		if speak {
+			if err := encoder.Encode(Frame{Kind: KindSpeak, Text: "on"}); err != nil {
+				return fmt.Errorf("enabling speak: %w", err)
+			}
+		}
+
 		for {
 			select {
 			case <-ctx.Done():
@@ -63,8 +88,19 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 				if strings.TrimSpace(line) == "" {
 					continue
 				}
-				if err := encoder.Encode(Frame{Kind: KindMessage, Text: line}); err != nil {
-					return fmt.Errorf("sending message: %w", err)
+				frame := Frame{Kind: KindMessage, Text: line}
+				if command, isSpeak := parseSpeakCommand(line); isSpeak {
+					if command == nil {
+						if _, err := fmt.Fprintln(out, speakUsage); err != nil {
+							return fmt.Errorf("writing output: %w", err)
+						}
+
+						continue
+					}
+					frame = *command
+				}
+				if err := encoder.Encode(frame); err != nil {
+					return fmt.Errorf("sending %s: %w", frame.Kind, err)
 				}
 			}
 		}
@@ -103,6 +139,8 @@ func printFrames(r io.Reader, out io.Writer) error {
 			text = "[voice] you: " + frame.User + "\n[voice] agent: " + frame.Text
 		case KindError:
 			text = "error: " + frame.Text
+		case KindNotice:
+			text = "* " + frame.Text
 		default:
 			continue
 		}

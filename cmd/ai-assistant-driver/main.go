@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -32,7 +34,7 @@ func main() {
 
 	// Also before loadConfiguration: the chat client needs no ESPHome or LLM settings.
 	if len(os.Args) > 1 && os.Args[1] == "chat" {
-		if err := runChat(); err != nil {
+		if err := runChat(os.Args[2:]); err != nil {
 			slog.Error("chat failed", "error", err)
 			os.Exit(1)
 		}
@@ -188,8 +190,32 @@ func main() {
 	<-shutdownMgr.Done()
 }
 
+// parseChatFlags parses the arguments after "chat" and reports whether
+// --speak was given.
+func parseChatFlags(args []string) (speak bool, err error) {
+	const usage = "usage: ai-assistant-driver chat [--speak]"
+
+	flags := flag.NewFlagSet("chat", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.BoolVar(&speak, "speak", false, "also speak replies on the device")
+
+	if err := flags.Parse(args); err != nil {
+		return false, fmt.Errorf("%w (%s)", err, usage)
+	}
+	if flags.NArg() > 0 {
+		return false, fmt.Errorf("unexpected argument %q (%s)", flags.Arg(0), usage)
+	}
+
+	return speak, nil
+}
+
 // runChat runs the interactive chat client until stdin ends or the user interrupts.
-func runChat() error {
+func runChat(args []string) error {
+	speak, err := parseChatFlags(args)
+	if err != nil {
+		return err
+	}
+
 	socketPath := os.Getenv(chat.EnvSocketPath)
 	if socketPath == "" {
 		socketPath = chat.DefaultSocketPath()
@@ -198,5 +224,5 @@ func runChat() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	return chat.RunClient(ctx, socketPath, os.Stdin, os.Stdout)
+	return chat.RunClient(ctx, socketPath, os.Stdin, os.Stdout, speak)
 }
