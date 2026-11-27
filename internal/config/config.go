@@ -19,6 +19,8 @@ var (
 type Config struct {
 	ESPHomeAddress string `env:"ESP_HOME_ADDRESS"`
 	LogLevel       string `env:"LOG_LEVEL"`
+	// MCPServers is a JSON array of MCP server definitions, parsed by mcp.ParseServers.
+	MCPServers     string `env:"MCP_SERVERS"`
 	Conversational ConversationalConfig
 	VAD            VadConfig
 	LLM            LLMConfig

@@ -14,6 +14,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm/ollama"
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/openwrt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/speedtest"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/weather"
@@ -153,4 +154,20 @@ func newThinkingPhase(llmClient llm.Client, historyManager *history.Conversation
 	executor.Register(tools...)
 
 	return phases.NewThinkingPhase(llmClient, historyManager, executor)
+}
+
+// splitMCPTools returns the tool sets of the voice and SSH channels: the native
+// tools plus MCP tools, where voice only gets tools of servers with Voice set.
+func splitMCPTools(native []llm.Tool, servers []mcp.Server) (voice, ssh []llm.Tool) {
+	voice = append(voice, native...)
+	ssh = append(ssh, native...)
+
+	for _, server := range servers {
+		ssh = append(ssh, server.Tools...)
+		if server.Config.Voice {
+			voice = append(voice, server.Tools...)
+		}
+	}
+
+	return voice, ssh
 }

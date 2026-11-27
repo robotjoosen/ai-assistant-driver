@@ -11,6 +11,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/chat"
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
 )
 
 // version is set at build time via -ldflags "-X main.version=vX.Y.Z" (see
@@ -40,6 +41,14 @@ func main() {
 	}
 
 	cfg, err := loadConfiguration()
+	if err != nil {
+		slog.Error("setup failed", "error", err)
+		return
+	}
+
+	// Fail fast on a malformed value, before any connection is made. The error
+	// never carries the content, which may hold tokens.
+	mcpConfigs, err := mcp.ParseServers(cfg.MCPServers)
 	if err != nil {
 		slog.Error("setup failed", "error", err)
 		return
@@ -115,8 +124,11 @@ func main() {
 
 	httpServer.SetController(ctrl)
 
-	// Both channels get the native tools for now; they can diverge per channel later.
+	// SSH gets every MCP tool; voice only those of servers the owner opted in.
 	nativeTools := newNativeTools(cfg)
+	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
+	shutdownMgr.Add(closeMCP)
+	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)
 	router := agent.NewRouter()
 	router.Register(agent.ChannelVoice, ctrl)
 
@@ -132,8 +144,8 @@ func main() {
 		Inbox:  inbox,
 		Outbox: router,
 		Thinkers: map[agent.Channel]agent.Thinker{
-			agent.ChannelVoice: newThinkingPhase(llmClient, historyManager, nativeTools),
-			agent.ChannelSSH:   newThinkingPhase(llmClient, historyManager, nativeTools),
+			agent.ChannelVoice: newThinkingPhase(llmClient, historyManager, voiceTools),
+			agent.ChannelSSH:   newThinkingPhase(llmClient, historyManager, sshTools),
 		},
 		Hints: map[agent.Channel]string{
 			agent.ChannelVoice: agent.VoiceHint,
