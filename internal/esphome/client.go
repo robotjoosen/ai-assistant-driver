@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
 	"sync"
 	"time"
 
@@ -526,7 +527,56 @@ func (c *Client) processCommand(cmd Command) {
 			payload = p
 		}
 		c.sendMediaPlayerVolume(payload.Key, payload.Level)
+	case CommandPlayMedia:
+		var payload PlayMediaPayload
+		if p, ok := cmd.Payload.(PlayMediaPayload); ok {
+			payload = p
+		}
+		c.sendPlayMedia(payload)
 	}
+}
+
+// buildPlayMediaRequest builds the announcement request for the media player.
+func buildPlayMediaRequest(payload PlayMediaPayload) (*api.MediaPlayerCommandRequest, error) {
+	if payload.Key == 0 {
+		return nil, errors.New("media player key is 0")
+	}
+	if payload.URL == "" {
+		return nil, errors.New("media url is empty")
+	}
+
+	return &api.MediaPlayerCommandRequest{
+		Key:             payload.Key,
+		HasMediaUrl:     true,
+		MediaUrl:        payload.URL,
+		HasAnnouncement: true,
+		Announcement:    true,
+	}, nil
+}
+
+func (c *Client) sendPlayMedia(payload PlayMediaPayload) {
+	req, err := buildPlayMediaRequest(payload)
+	if err != nil {
+		slog.Warn("cannot play media", "error", err)
+		return
+	}
+
+	if err := c.esphomeClient.SendMediaPlayerRequest(req); err != nil {
+		slog.Error("failed to send play media", "error", err)
+		return
+	}
+
+	slog.Info("play media announcement sent", "key", payload.Key, "host", urlHost(payload.URL))
+}
+
+// urlHost returns only the host of rawURL so logs never carry paths or tokens.
+func urlHost(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+
+	return parsed.Host
 }
 
 func (c *Client) sendMediaPlayerCommand(payload interface{}, command api.MediaPlayerCommand) {

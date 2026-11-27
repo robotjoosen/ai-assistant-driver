@@ -16,6 +16,7 @@ const (
 	CommandVolumeUp
 	CommandVolumeDown
 	CommandVolumeSet
+	CommandPlayMedia
 )
 
 type Command struct {
@@ -39,6 +40,12 @@ type MediaPlayerCommandPayload struct {
 type VolumeSetPayload struct {
 	Key   uint32
 	Level float32
+}
+
+// PlayMediaPayload asks the media player with the given key to play URL as an announcement.
+type PlayMediaPayload struct {
+	Key uint32
+	URL string
 }
 
 func containsLower(s, substr string) bool {

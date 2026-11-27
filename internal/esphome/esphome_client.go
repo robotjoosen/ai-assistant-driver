@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -463,6 +464,15 @@ func (c *ESPHomeClient) SendMediaPlayerVolume(key uint32, volume float32) error 
 	}
 
 	slog.Debug("MediaPlayerVolume sent", "key", key, "volume", volume)
+	return nil
+}
+
+// SendMediaPlayerRequest sends a prepared media player command to the device.
+func (c *ESPHomeClient) SendMediaPlayerRequest(msg *api.MediaPlayerCommandRequest) error {
+	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
+		return fmt.Errorf("sending media player request: %w", err)
+	}
+
 	return nil
 }
 
