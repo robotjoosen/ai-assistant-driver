@@ -85,6 +85,7 @@ func (c *Controller) handleListeningStart() {
 	if c.ttsCleanup != nil {
 		c.ttsCleanup()
 		c.ttsCleanup = nil
+		c.announcing = false
 	}
 
 	c.phase = PhaseListening
@@ -267,11 +268,17 @@ func (c *Controller) handlePlaybackTimeout() {
 		return
 	}
 
-	slog.Warn("media player did not report idle, ending voice session",
-		"timeout", c.config.PlaybackTimeout)
+	slog.Warn("media player did not report idle, ending playback",
+		"timeout", c.config.PlaybackTimeout, "announcement", c.announcing)
 
 	c.ttsCleanup()
 	c.ttsCleanup = nil
+
+	if c.announcing {
+		c.announcing = false
+
+		return
+	}
 
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }

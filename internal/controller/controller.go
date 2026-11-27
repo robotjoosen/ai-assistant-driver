@@ -72,7 +72,9 @@ type Config struct {
 	Inbox           agent.Inbox
 	ReplyTimeout    time.Duration
 	PlaybackTimeout time.Duration
-	Conversational  ConversationalConfig
+	// AnnounceQueueTimeout <= 0 means DefaultAnnounceQueueTimeout.
+	AnnounceQueueTimeout time.Duration
+	Conversational       ConversationalConfig
 }
 
 type ConversationalConfig struct {
@@ -85,6 +87,8 @@ type Controller struct {
 	transcript  string
 	llmResponse string
 	ttsCleanup  func()
+	// announcing is true while ttsCleanup belongs to an announcement, not to a voice reply.
+	announcing bool
 
 	// pendingID is the id of the voice message awaiting its reply, set while thinking.
 	pendingID     string
@@ -93,6 +97,11 @@ type Controller struct {
 	playbackTimer *time.Timer
 	// replies carries Deliver's replies to Run, keeping all state on one goroutine.
 	replies chan agent.Reply
+	// announceRequests carries Speak's texts to Run; pendingAnnouncements and announceTimer
+	// (for the oldest one) are owned by Run.
+	announceRequests     chan string
+	pendingAnnouncements []announcement
+	announceTimer        *time.Timer
 
 	voiceAssistantEvents <-chan esphome.VoiceAssistantEvent
 	audioEvents          <-chan esphome.AudioEvent
@@ -124,9 +133,14 @@ func New(
 		cfg.PlaybackTimeout = DefaultPlaybackTimeout
 	}
 
+	if cfg.AnnounceQueueTimeout <= 0 {
+		cfg.AnnounceQueueTimeout = DefaultAnnounceQueueTimeout
+	}
+
 	return &Controller{
 		config:               cfg,
 		replies:              make(chan agent.Reply, 1),
+		announceRequests:     make(chan string, announceRequestBuffer),
 		phase:                PhaseIdle,
 		voiceAssistantEvents: voiceAssistantEvents,
 		getMediaPlayerKey:    getMediaPlayerKey,
@@ -161,6 +175,9 @@ func (c *Controller) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			c.stopPlaybackTimer()
+			if c.announceTimer != nil {
+				c.announceTimer.Stop()
+			}
 			if c.ttsCleanup != nil {
 				c.ttsCleanup()
 			}
@@ -178,7 +195,13 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleThinkingTimeout()
 		case <-c.playbackTimeout():
 			c.handlePlaybackTimeout()
+		case text := <-c.announceRequests:
+			c.enqueueAnnouncement(text)
+		case <-c.announceExpiry():
+			c.handleAnnounceExpiry()
 		}
+
+		c.drainAnnouncements()
 	}
 }
 
@@ -188,6 +211,13 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 		c.stopPlaybackTimer()
 		c.ttsCleanup()
 		c.ttsCleanup = nil
+
+		// An announcement never started a voice session, so there is none to end.
+		if c.announcing {
+			c.announcing = false
+
+			return
+		}
 
 		slog.Info("sending voice assistant end event")
 		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}

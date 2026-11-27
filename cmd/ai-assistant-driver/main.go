@@ -106,12 +106,13 @@ func main() {
 
 	ctrl := controller.New(
 		controller.Config{
-			STT:             sttClient,
-			TTSSynthesizer:  ttsSynthesizer,
-			WAVServer:       httpServer,
-			Inbox:           inbox,
-			ReplyTimeout:    cfg.Agent.VoiceReplyTimeout,
-			PlaybackTimeout: cfg.Agent.VoicePlaybackTimeout,
+			STT:                  sttClient,
+			TTSSynthesizer:       ttsSynthesizer,
+			WAVServer:            httpServer,
+			Inbox:                inbox,
+			ReplyTimeout:         cfg.Agent.VoiceReplyTimeout,
+			PlaybackTimeout:      cfg.Agent.VoicePlaybackTimeout,
+			AnnounceQueueTimeout: cfg.Agent.SpeakQueueTimeout,
 			Conversational: controller.ConversationalConfig{
 				StoragePath: cfg.Conversational.StoragePath,
 			},
@@ -132,6 +133,7 @@ func main() {
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)
 	router := agent.NewRouter()
 	router.Register(agent.ChannelVoice, ctrl)
+	router.SetSpeaker(ctrl)
 
 	chatSocketPath := cfg.Chat.SocketPath
 	if chatSocketPath == "" {

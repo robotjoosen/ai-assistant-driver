@@ -293,6 +293,7 @@ and `LLM_MODEL` are required.
 | `LLM_MODEL` | none (required) | Model name. |
 | `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. |
 | `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the reply before ending the voice session anyway. |
+| `SPEAK_QUEUE_TIMEOUT` | `30s` | How long a chat reply waits to be spoken while the device is busy before it is dropped. |
 | `AGENT_MESSAGE_TIMEOUT` | `2m` | Upper bound for the agent to handle one message, on any channel. |
 | `CHAT_SOCKET_PATH` | see below | Unix socket the daemon listens on and `chat` connects to. |
 | `MCP_SERVERS` | empty (no servers) | JSON array of MCP servers, see below. |

@@ -135,6 +135,28 @@ func TestLoad_AgentTimeouts(t *testing.T) {
 	}
 }
 
+func TestLoad_SpeakQueueTimeout(t *testing.T) {
+	t.Setenv("ESP_HOME_ADDRESS", "192.168.1.100:6053")
+	t.Setenv("LLM_MODEL", "llama3.2")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Agent.SpeakQueueTimeout != 30*time.Second {
+		t.Errorf("default SpeakQueueTimeout = %v, want 30s", cfg.Agent.SpeakQueueTimeout)
+	}
+
+	t.Setenv("SPEAK_QUEUE_TIMEOUT", "5s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Agent.SpeakQueueTimeout != 5*time.Second {
+		t.Errorf("SpeakQueueTimeout = %v, want 5s", cfg.Agent.SpeakQueueTimeout)
+	}
+}
+
 func TestLoad_VoicePlaybackTimeout(t *testing.T) {
 	t.Setenv("ESP_HOME_ADDRESS", "192.168.1.100:6053")
 	t.Setenv("LLM_MODEL", "llama3.2")
