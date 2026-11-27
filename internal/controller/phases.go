@@ -23,7 +23,15 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 			return
 		}
 		c.handleListeningStart()
-	case esphome.VoiceAssistantPhaseIdle, esphome.VoiceAssistantPhaseError:
+	case esphome.VoiceAssistantPhaseIdle:
+		// The agent answers asynchronously: an idle event (the client maps unrecognised
+		// device events to it) must not discard the pending reply.
+		if c.phase == PhaseThinking {
+			slog.Debug("ignoring idle event while a reply is pending", "phase", c.phase.String())
+			return
+		}
+		c.handleIdleOrError()
+	case esphome.VoiceAssistantPhaseError:
 		c.handleIdleOrError()
 	}
 }

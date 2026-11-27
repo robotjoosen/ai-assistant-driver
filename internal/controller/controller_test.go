@@ -266,3 +266,60 @@ func TestController_DeliverHonoursContext(t *testing.T) {
 		t.Errorf("Deliver on a full buffer with a done context = %v, want context.Canceled", err)
 	}
 }
+
+func TestController_IdleEventWhileThinkingKeepsPendingReply(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseIdle})
+
+	if c.phase != PhaseThinking {
+		t.Fatalf("phase after idle event = %v, want %v", c.phase, PhaseThinking)
+	}
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
+
+	var audioURL string
+	for _, cmd := range drainCommands(commands) {
+		if payload, ok := cmd.Payload.(esphome.TTSEndPayload); ok && cmd.Type == esphome.CommandTTSEnd {
+			audioURL = payload.AudioURL
+		}
+	}
+	if audioURL != "http://x/a.wav" {
+		t.Errorf("TTSEnd AudioURL = %q, want %q", audioURL, "http://x/a.wav")
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
+func TestController_ErrorEventWhileThinkingReturnsToIdle(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+	for len(commands) > 0 {
+		<-commands
+	}
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseError, Error: "boom"})
+
+	if c.phase != PhaseIdle {
+		t.Fatalf("phase after error event = %v, want %v", c.phase, PhaseIdle)
+	}
+	if c.pendingID != "" {
+		t.Errorf("pendingID = %q, want empty", c.pendingID)
+	}
+	if c.thinkingTimer != nil {
+		t.Error("thinking timer still set after error event")
+	}
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "too late"})
+
+	if got := drainCommands(commands); len(got) != 0 {
+		t.Errorf("got %d commands after late reply, want none", len(got))
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
