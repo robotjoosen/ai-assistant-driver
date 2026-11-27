@@ -3,7 +3,11 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +110,7 @@ func testTools(t *testing.T) map[string]llm.Tool {
 		}
 	})
 
-	tools, err := listTools(ctx, "srv", session)
+	tools, err := listTools(ctx, ServerConfig{Name: "srv"}, session)
 	if err != nil {
 		t.Fatalf("listing tools: %v", err)
 	}
@@ -217,5 +221,77 @@ func TestConnect_ConnectFailureLogDoesNotLeakURL(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Errorf("log leaks %s: %s", secret, out)
 		}
+	}
+}
+
+// downHTTPServer starts an HTTP MCP server with an echo tool, connects to it
+// with a secret in the URL, then takes the server down so every later call
+// fails in the transport with an error that echoes the URL.
+func downHTTPServer(t *testing.T) (Server, func()) {
+	t.Helper()
+
+	handler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server {
+		server := sdk.NewServer(&sdk.Implementation{Name: "http", Version: "v0"}, nil)
+		sdk.AddTool(server, &sdk.Tool{Name: "echo", Description: "echoes text"},
+			func(ctx context.Context, req *sdk.CallToolRequest, in echoIn) (*sdk.CallToolResult, any, error) {
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: in.Text}}}, nil, nil
+			})
+
+		return server
+	}, nil)
+	httpServer := httptest.NewServer(handler)
+	t.Cleanup(httpServer.Close)
+
+	servers, closeAll := Connect(context.Background(), []ServerConfig{
+		{Name: "web", URL: httpServer.URL + "/mcp?token=SECRET123"},
+	})
+	if len(servers) != 1 || len(servers[0].Tools) != 1 {
+		t.Fatalf("Connect() = %d servers, want 1 with 1 tool", len(servers))
+	}
+
+	httpServer.CloseClientConnections()
+	if err := httpServer.Listener.Close(); err != nil {
+		t.Logf("closing listener: %v", err)
+	}
+
+	return servers[0], closeAll
+}
+
+func TestTool_ExecuteErrorDoesNotLeakURL(t *testing.T) {
+	server, closeAll := downHTTPServer(t)
+	defer closeAll()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := server.Tools[0].Execute(ctx, map[string]any{"text": "x"})
+	if err == nil {
+		t.Fatal("Execute() against a stopped server returned no error")
+	}
+	if strings.Contains(err.Error(), "SECRET123") {
+		t.Errorf("error text leaks the URL: %v", err)
+	}
+
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		t.Errorf("error still wraps a *url.Error carrying the URL: %v", urlErr)
+	}
+}
+
+func TestConnect_CloseErrorDoesNotLeakURL(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	_, closeAll := downHTTPServer(t)
+	logs.Reset()
+	closeAll()
+
+	if !strings.Contains(logs.String(), "web") {
+		t.Errorf("close failure does not name the server: %q", logs.String())
+	}
+	if strings.Contains(logs.String(), "SECRET123") {
+		t.Errorf("close log leaks the URL: %s", logs.String())
 	}
 }

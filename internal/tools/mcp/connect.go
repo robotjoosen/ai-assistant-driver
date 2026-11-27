@@ -28,13 +28,11 @@ type Server struct {
 // A server that fails to connect or list is logged and skipped. closeAll ends
 // all sessions and is always non-nil.
 func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeAll func()) {
-	var sessions []*sdk.ClientSession
+	var sessions []openSession
 
 	closeAll = func() {
-		for _, session := range sessions {
-			if err := session.Close(); err != nil {
-				slog.Warn("closing MCP session", "error", err)
-			}
+		for _, open := range sessions {
+			closeSession(open.config, open.session)
 		}
 	}
 
@@ -47,12 +45,24 @@ func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeA
 			continue
 		}
 
-		sessions = append(sessions, session)
+		sessions = append(sessions, openSession{config: cfg, session: session})
 		servers = append(servers, Server{Config: cfg, Tools: tools})
 		slog.Info("MCP server connected", "server", cfg.Name, "tool_count", len(tools), "voice", cfg.Voice)
 	}
 
 	return servers, closeAll
+}
+
+type openSession struct {
+	config  ServerConfig
+	session *sdk.ClientSession
+}
+
+// closeSession closes a session and logs a failure with the URL redacted.
+func closeSession(cfg ServerConfig, session *sdk.ClientSession) {
+	if err := session.Close(); err != nil {
+		slog.Warn("closing MCP session", "server", cfg.Name, "error", redact(cfg, err))
+	}
 }
 
 func connectOne(ctx context.Context, client *sdk.Client, cfg ServerConfig) (*sdk.ClientSession, []llm.Tool, error) {
@@ -64,11 +74,9 @@ func connectOne(ctx context.Context, client *sdk.Client, cfg ServerConfig) (*sdk
 		return nil, nil, fmt.Errorf("connecting: %w", err)
 	}
 
-	tools, err := listTools(ctx, cfg.Name, session)
+	tools, err := listTools(ctx, cfg, session)
 	if err != nil {
-		if closeErr := session.Close(); closeErr != nil {
-			slog.Warn("closing MCP session", "server", cfg.Name, "error", closeErr)
-		}
+		closeSession(cfg, session)
 		return nil, nil, err
 	}
 

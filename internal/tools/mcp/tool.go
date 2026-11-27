@@ -19,6 +19,7 @@ type tool struct {
 	description string
 	parameters  map[string]any
 	session     *sdk.ClientSession
+	config      ServerConfig
 }
 
 func (t *tool) Name() string               { return t.name }
@@ -30,7 +31,13 @@ func (t *tool) Parameters() map[string]any { return t.parameters }
 func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error) {
 	result, err := t.session.CallTool(ctx, &sdk.CallToolParams{Name: t.remoteName, Arguments: args})
 	if err != nil {
-		return "", fmt.Errorf("calling MCP tool %s: %w", t.name, err)
+		// A plain error: wrapping err would keep the URL reachable through Unwrap.
+		// A finished context is the caller's own and safe to wrap.
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("calling MCP tool %s: %w", t.name, ctx.Err())
+		}
+
+		return "", fmt.Errorf("calling MCP tool %s: %s", t.name, redact(t.config, err))
 	}
 
 	var texts []string
@@ -49,7 +56,7 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 }
 
 // listTools lists the session's tools and wraps each one, prefixed with the server name.
-func listTools(ctx context.Context, serverName string, session *sdk.ClientSession) ([]llm.Tool, error) {
+func listTools(ctx context.Context, cfg ServerConfig, session *sdk.ClientSession) ([]llm.Tool, error) {
 	var tools []llm.Tool
 
 	for remote, err := range session.Tools(ctx, nil) {
@@ -68,7 +75,8 @@ func listTools(ctx context.Context, serverName string, session *sdk.ClientSessio
 		}
 
 		tools = append(tools, &tool{
-			name:        serverName + "_" + remote.Name,
+			name:        cfg.Name + "_" + remote.Name,
+			config:      cfg,
 			remoteName:  remote.Name,
 			description: remote.Description,
 			parameters:  parameters,
