@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
@@ -149,11 +150,22 @@ func (s *Server) removeStaleSocket() error {
 		return fmt.Errorf("socket %s is already in use", s.socketPath)
 	}
 
+	if !isStaleSocketErr(err) {
+		return fmt.Errorf("probing socket %s: %w", s.socketPath, err)
+	}
+
 	if err := os.Remove(s.socketPath); err != nil {
 		return fmt.Errorf("removing stale socket %s: %w", s.socketPath, err)
 	}
 
 	return nil
+}
+
+// isStaleSocketErr reports whether a failed dial means nobody listens on the
+// socket. Other errors (a full backlog, permissions) say nothing about that, so
+// the file must be left alone.
+func isStaleSocketErr(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
 
 // Close stops listening, disconnects every client and waits for the server's

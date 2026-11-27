@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -467,6 +469,27 @@ func TestDefaultSocketPath(t *testing.T) {
 			}
 			if tt.want == "" && !strings.HasPrefix(filepath.Base(got), "ai-assistant-driver-") {
 				t.Errorf("DefaultSocketPath() = %q, want a per-user temp file", got)
+			}
+		})
+	}
+}
+
+func TestIsStaleSocketErr(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"connection_refused", &net.OpError{Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, true},
+		{"no_such_file", &net.OpError{Err: os.NewSyscallError("connect", syscall.ENOENT)}, true},
+		{"backlog_full", &net.OpError{Err: os.NewSyscallError("connect", syscall.EAGAIN)}, false},
+		{"permission_denied", &net.OpError{Err: os.NewSyscallError("connect", syscall.EACCES)}, false},
+		{"generic", errors.New("boom"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isStaleSocketErr(tt.err); got != tt.want {
+				t.Errorf("isStaleSocketErr() = %v, want %v", got, tt.want)
 			}
 		})
 	}
