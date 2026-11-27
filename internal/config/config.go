@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -46,6 +47,8 @@ type VadConfig struct {
 }
 
 type LLMConfig struct {
+	URL           string `env:"LLM_URL"`
+	APIKey        string `env:"LLM_API_KEY"`
 	Host          string `env:"LLM_HOST"`
 	Port          int    `env:"LLM_PORT"`
 	Model         string `env:"LLM_MODEL"`
@@ -140,4 +143,13 @@ func (c *Config) GetLogLevel() slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// BaseURL returns URL when set, else http://Host:Port.
+func (c LLMConfig) BaseURL() string {
+	if c.URL != "" {
+		return c.URL
+	}
+
+	return fmt.Sprintf("http://%s:%d", c.Host, c.Port)
 }

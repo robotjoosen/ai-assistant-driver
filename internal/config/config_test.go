@@ -90,3 +90,23 @@ func TestErrors(t *testing.T) {
 		t.Error("ErrESPHomeAddressRequired message mismatch")
 	}
 }
+
+func TestLLMConfig_BaseURL(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  LLMConfig
+		want string
+	}{
+		{"url_wins", LLMConfig{URL: "http://other:1234", Host: "localhost", Port: 11434}, "http://other:1234"},
+		{"builds_from_host_and_port", LLMConfig{Host: "localhost", Port: 11434}, "http://localhost:11434"},
+		{"cloud_url_kept_as_is", LLMConfig{URL: "https://ollama.com"}, "https://ollama.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.BaseURL(); got != tt.want {
+				t.Errorf("BaseURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

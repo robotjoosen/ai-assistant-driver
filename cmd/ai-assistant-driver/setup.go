@@ -72,15 +72,17 @@ func newSTTTranscriber(ctx context.Context, cfg *config.Config) (stt.Transcriber
 }
 
 func newLLMClient(cfg *config.Config) (llm.Client, error) {
-	ollamaConfig := ollama.Config{
-		Host:          cfg.LLM.Host,
-		Port:          cfg.LLM.Port,
+	client, err := ollama.NewClient(ollama.Config{
+		URL:           cfg.LLM.BaseURL(),
+		APIKey:        cfg.LLM.APIKey,
 		Model:         cfg.LLM.Model,
 		SystemMessage: cfg.LLM.SystemMessage,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating LLM client: %w", err)
 	}
 
-	client := ollama.NewClient(ollamaConfig)
-	slog.Info("LLM client initialized", "host", cfg.LLM.Host, "port", cfg.LLM.Port, "model", cfg.LLM.Model)
+	slog.Info("LLM client initialized", "url", cfg.LLM.BaseURL(), "model", cfg.LLM.Model)
 
 	return client, nil
 }

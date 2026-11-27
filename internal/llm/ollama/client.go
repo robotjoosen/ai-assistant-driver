@@ -12,8 +12,8 @@ import (
 )
 
 type Config struct {
-	Host          string
-	Port          int
+	URL           string
+	APIKey        string
 	Model         string
 	SystemMessage string
 }
@@ -24,17 +24,42 @@ type OllamaClient struct {
 	systemMessage string
 }
 
-func NewClient(cfg Config) llm.Client {
-	baseURL := &url.URL{
-		Scheme: "http",
-		Host:   fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+// bearerTransport adds the API key as a bearer token to every request.
+type bearerTransport struct {
+	apiKey string
+	next   http.RoundTripper
+}
+
+func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// RoundTrippers must not modify the caller's request.
+	authed := req.Clone(req.Context())
+	authed.Header.Set("Authorization", "Bearer "+t.apiKey)
+
+	return t.next.RoundTrip(authed)
+}
+
+// NewClient builds a client for a local Ollama or Ollama Cloud. The API key is
+// only sent when set.
+func NewClient(cfg Config) (llm.Client, error) {
+	baseURL, err := url.Parse(cfg.URL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing LLM URL: %w", err)
+	}
+
+	if (baseURL.Scheme != "http" && baseURL.Scheme != "https") || baseURL.Host == "" {
+		return nil, fmt.Errorf("LLM URL must be http(s)://host[:port]")
+	}
+
+	httpClient := &http.Client{Timeout: 120 * time.Second}
+	if cfg.APIKey != "" {
+		httpClient.Transport = bearerTransport{apiKey: cfg.APIKey, next: http.DefaultTransport}
 	}
 
 	return &OllamaClient{
-		client:        api.NewClient(baseURL, &http.Client{Timeout: 120 * time.Second}),
+		client:        api.NewClient(baseURL, httpClient),
 		model:         cfg.Model,
 		systemMessage: cfg.SystemMessage,
-	}
+	}, nil
 }
 
 func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationContext string, tools []llm.Tool) (string, []llm.ToolCall, error) {
