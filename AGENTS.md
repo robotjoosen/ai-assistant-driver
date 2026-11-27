@@ -340,6 +340,48 @@ Tool availability per channel:
   microphone hears could otherwise trigger a side-effecting tool.
 - Native tools (weather, OpenWrt, speedtest) are available to both.
 
+## Latency tuning
+
+### Reading the timing logs
+
+All timing lines are `Info` level and carry ids, channel names, counts and millisecond durations
+(keys ending in `_ms`), never transcript or reply text.
+
+- `voice timing`: one line per spoken voice exchange, written when the TTS-end command is sent.
+  - `stt_ms`: Whisper time. Audio is streamed while the user speaks, so this is the wait for the
+    transcript after the end of speech.
+  - `agent_ms`: from putting the message in the inbox until the reply arrives: inbox wait, LLM
+    calls and tool runs.
+  - `tts_ms`: from the reply arriving until the TTS-end command is sent: Piper synthesis and the
+    WAV write.
+  - `total_ms`: from the end of speech until the TTS-end command is sent.
+  - Not included: the end-of-speech silence window (`VAD_MIN_SILENCE_MS`, which passes before
+    `total_ms` starts) and the device's own fetch and playback start (after `total_ms` ends).
+- `agent timing`: one line per message the agent handles, on any channel. `queue_ms` is the time
+  the message waited in the inbox (a long wait means the single worker was busy with an earlier
+  message), `think_ms` is the thinking phase.
+- `llm call`: one line per model request. `round` is 0 for the first call, then 1, 2, ... after
+  each tool batch. `tool_calls` is the number of tool calls the model asked for, `has_text` says
+  whether it returned text.
+- `tool batch`: one line per tool run. `round` matches the `llm call` that requested it, `count`
+  is the number of tools run.
+
+### Knobs to try
+
+The values below are starting points to try, not measured benchmarks. Defaults are unchanged.
+
+| Knob | Current default | Starting value to try | Notes |
+|---|---|---|---|
+| `VAD_MIN_SILENCE_MS` | `1000` | `500`-`600` | Shorter silence ends the turn sooner; lower values can cut off slow speakers. |
+| Whisper model (`wyoming-faster-whisper`) | set when that service is started | `--model tiny-int8 --language en` | Move to `base-int8` only if accuracy is poor. |
+| Piper voice | set when that service is started | a medium or low quality voice | Low is faster to synthesize, at lower quality. |
+| Ollama Cloud model (`LLM_MODEL`) | none (required) | a small, fast model | It must support tool calling. List models with `https://ollama.com/api/tags`; capabilities vary by model. |
+| `LLM_SYSTEM_MESSAGE` | empty | keep it short | Voice replies already get a hint asking for short answers. |
+
+Measure first: run a few typical exchanges and read `voice timing` to see which stage dominates,
+using `agent timing`, `llm call` and `tool batch` to split the agent share. Then change one knob
+at a time and compare against the same questions, so you know which change helped.
+
 ## Known limitations
 
 - While the agent is thinking, ESPHome Idle events (including a genuine device-side stop request)
