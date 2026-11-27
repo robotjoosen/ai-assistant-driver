@@ -1,8 +1,11 @@
 package ollama
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -18,8 +21,12 @@ type Config struct {
 	SystemMessage string
 }
 
+// maxResponseBytes bounds how much of a response body is read.
+const maxResponseBytes = 1 << 20
+
 type OllamaClient struct {
-	client        *api.Client
+	httpClient    *http.Client
+	chatURL       string
 	model         string
 	systemMessage string
 }
@@ -48,6 +55,11 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // NewClient builds a client for a local Ollama or Ollama Cloud. The API key is
 // only sent when set.
 func NewClient(cfg Config) (llm.Client, error) {
+	return newClient(cfg, http.DefaultTransport)
+}
+
+// newClient is NewClient with an injectable base transport for tests.
+func newClient(cfg Config, next http.RoundTripper) (llm.Client, error) {
 	baseURL, err := url.Parse(cfg.URL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing LLM URL: %w", err)
@@ -57,18 +69,19 @@ func NewClient(cfg Config) (llm.Client, error) {
 		return nil, fmt.Errorf("LLM URL must be http(s)://host[:port]")
 	}
 
-	httpClient := &http.Client{Timeout: 120 * time.Second}
+	httpClient := &http.Client{Timeout: 120 * time.Second, Transport: next}
 	if cfg.APIKey != "" {
 		httpClient.Transport = bearerTransport{
 			apiKey: cfg.APIKey,
 			scheme: baseURL.Scheme,
 			host:   baseURL.Host,
-			next:   http.DefaultTransport,
+			next:   next,
 		}
 	}
 
 	return &OllamaClient{
-		client:        api.NewClient(baseURL, httpClient),
+		httpClient:    httpClient,
+		chatURL:       baseURL.JoinPath("api", "chat").String(),
 		model:         cfg.Model,
 		systemMessage: cfg.SystemMessage,
 	}, nil
@@ -105,31 +118,25 @@ func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationCont
 		Tools:    ollamaTools,
 	}
 
-	var responseText string
-	var toolCalls []llm.ToolCall
-
-	err := c.client.Chat(ctx, req, func(resp api.ChatResponse) error {
-		responseText = resp.Message.Content
-
-		if len(resp.Message.ToolCalls) > 0 {
-			for _, tc := range resp.Message.ToolCalls {
-				argsMap := make(map[string]any)
-				for k, v := range tc.Function.Arguments.ToMap() {
-					argsMap[k] = v
-				}
-
-				toolCalls = append(toolCalls, llm.ToolCall{
-					ID:        tc.ID,
-					Name:      tc.Function.Name,
-					Arguments: argsMap,
-				})
-			}
-		}
-		return nil
-	})
-
+	resp, err := c.doChat(ctx, req)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to chat: %w", err)
+	}
+
+	responseText := resp.Message.Content
+
+	var toolCalls []llm.ToolCall
+	for _, tc := range resp.Message.ToolCalls {
+		argsMap := make(map[string]any)
+		for k, v := range tc.Function.Arguments.ToMap() {
+			argsMap[k] = v
+		}
+
+		toolCalls = append(toolCalls, llm.ToolCall{
+			ID:        tc.ID,
+			Name:      tc.Function.Name,
+			Arguments: argsMap,
+		})
 	}
 
 	if responseText == "" && len(toolCalls) == 0 {
@@ -137,6 +144,52 @@ func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationCont
 	}
 
 	return responseText, toolCalls, nil
+}
+
+// doChat posts the request to /api/chat. The SDK client is avoided on purpose:
+// it replaces the Authorization header with a local key-file signature for
+// ollama.com, which defeats API key auth.
+func (c *OllamaClient) doChat(ctx context.Context, chatReq *api.ChatRequest) (*api.ChatResponse, error) {
+	payload, err := json.Marshal(chatReq)
+	if err != nil {
+		return nil, fmt.Errorf("encoding request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("building request: %w", err)
+	}
+
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	httpResp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("sending request: %w", err)
+	}
+	defer httpResp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("reading response: %w", err)
+	}
+
+	if httpResp.StatusCode < 200 || httpResp.StatusCode > 299 {
+		var apiErr struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
+			return nil, fmt.Errorf("status %d: %s", httpResp.StatusCode, apiErr.Error)
+		}
+
+		return nil, fmt.Errorf("status %d", httpResp.StatusCode)
+	}
+
+	var chatResp api.ChatResponse
+	if err := json.Unmarshal(body, &chatResp); err != nil {
+		return nil, fmt.Errorf("decoding response: %w", err)
+	}
+
+	return &chatResp, nil
 }
 
 func (c *OllamaClient) convertTools(tools []llm.Tool) api.Tools {

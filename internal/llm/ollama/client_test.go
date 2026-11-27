@@ -2,9 +2,13 @@ package ollama
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 const chatReply = `{"message":{"role":"assistant","content":"hi"},"done":true}`
@@ -146,5 +150,120 @@ func TestNewClient_BearerNotSentOnCrossHostRedirect(t *testing.T) {
 	}
 	if otherAuth != "" {
 		t.Errorf("redirect target got Authorization %q, want none", otherAuth)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func jsonResponse(status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func newFakeClient(t *testing.T, cfg Config, status int, body string, gotAuth *string) llm.Client {
+	t.Helper()
+
+	client, err := newClient(cfg, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost || req.URL.Host != "ollama.com" || req.URL.Path != "/api/chat" {
+			t.Errorf("unexpected request %s %s", req.Method, req.URL)
+		}
+		if gotAuth != nil {
+			*gotAuth = req.Header.Get("Authorization")
+		}
+
+		return jsonResponse(status, body), nil
+	}))
+	if err != nil {
+		t.Fatalf("newClient() error = %v", err)
+	}
+
+	return client
+}
+
+func TestChat_OllamaComHostUsesBearerWithoutKeyFile(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	var gotAuth string
+	client := newFakeClient(t, Config{URL: "https://ollama.com", APIKey: "k", Model: "m"},
+		http.StatusOK, chatReply, &gotAuth)
+
+	text, _, err := client.Chat(context.Background(), "hello", "", nil)
+	if err != nil {
+		t.Fatalf("Chat() error = %v", err)
+	}
+
+	if text != "hi" {
+		t.Errorf("expected text hi, got %q", text)
+	}
+
+	if gotAuth != "Bearer k" {
+		t.Errorf("expected Authorization %q, got %q", "Bearer k", gotAuth)
+	}
+}
+
+func TestChat_ParsesToolCalls(t *testing.T) {
+	body := `{"message":{"role":"assistant","content":"","tool_calls":[` +
+		`{"id":"call_1","function":{"name":"get_weather","arguments":{"city":"Amsterdam"}}}]},"done":true}`
+	client := newFakeClient(t, Config{URL: "https://ollama.com", Model: "m"}, http.StatusOK, body, nil)
+
+	_, calls, err := client.Chat(context.Background(), "weather?", "", nil)
+	if err != nil {
+		t.Fatalf("Chat() error = %v", err)
+	}
+
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 tool call, got %d", len(calls))
+	}
+
+	if calls[0].ID != "call_1" || calls[0].Name != "get_weather" || calls[0].Arguments["city"] != "Amsterdam" {
+		t.Errorf("unexpected tool call %+v", calls[0])
+	}
+}
+
+func TestChat_ErrorStatusMessageWithoutSecret(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		body   string
+		want   []string
+	}{
+		{"json_error", http.StatusUnauthorized, `{"error":"unauthorized"}`, []string{"401", "unauthorized"}},
+		{"non_json_body", http.StatusInternalServerError, "boom", []string{"500"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFakeClient(t, Config{URL: "https://ollama.com", APIKey: "super-secret", Model: "m"},
+				tt.status, tt.body, nil)
+
+			_, _, err := client.Chat(context.Background(), "hello", "", nil)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+
+			if strings.Contains(err.Error(), "super-secret") {
+				t.Errorf("error %q leaks the API key", err)
+			}
+		})
+	}
+}
+
+func TestChat_EmptyResponseIsError(t *testing.T) {
+	client := newFakeClient(t, Config{URL: "https://ollama.com", Model: "m"}, http.StatusOK,
+		`{"message":{"role":"assistant","content":""},"done":true}`, nil)
+
+	if _, _, err := client.Chat(context.Background(), "hello", "", nil); err == nil {
+		t.Fatal("expected an error for an empty response")
 	}
 }
