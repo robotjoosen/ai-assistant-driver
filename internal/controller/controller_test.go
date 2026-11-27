@@ -4,12 +4,13 @@ import (
 	"testing"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
 
 func TestController_ReplyServesWAVAndSendsTTSEnd(t *testing.T) {
 	commands := make(chan esphome.Command, 8)
 	c := New(Config{
-		TTSSynthesizer: fakeSynthesizer{pcm: make([]byte, 64)},
+		TTSSynthesizer: fakeSynthesizer{audio: tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
 		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
 	}, nil, nil, nil, commands, nil)

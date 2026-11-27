@@ -168,12 +168,12 @@ func (c *Controller) TriggerTTS(text string) error {
 	}
 	slog.Info("triggering TTS", "text", text)
 
-	_, err := c.config.TTSSynthesizer.Synthesize(context.Background(), text)
+	audio, err := c.config.TTSSynthesizer.Synthesize(context.Background(), text)
 	if err != nil {
 		return fmt.Errorf("TTS synthesis failed: %w", err)
 	}
 
-	slog.Info("TTS synthesized successfully")
+	slog.Info("TTS synthesized successfully", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
 	return nil
 }
 

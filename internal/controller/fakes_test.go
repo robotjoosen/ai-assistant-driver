@@ -4,14 +4,15 @@ import (
 	"context"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
 
 type fakeSynthesizer struct {
-	pcm []byte
+	audio tts.Audio
 }
 
-func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) ([]byte, error) {
-	return f.pcm, nil
+func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
+	return f.audio, nil
 }
 
 func (f fakeSynthesizer) Close() error { return nil }

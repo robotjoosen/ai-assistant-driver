@@ -45,19 +45,19 @@ func NewSynthesizer(cfg config.ConversationalConfig) (Synthesizer, error) {
 	}, nil
 }
 
-func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) ([]byte, error) {
+func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) (Audio, error) {
 	slog.Debug("connecting to Piper for synthesis", "host", s.host, "port", s.port)
 
 	client, err := wyoming.NewClient(s.host, s.port)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to Piper: %w", err)
+		return Audio{}, fmt.Errorf("failed to connect to Piper: %w", err)
 	}
 	defer client.Close()
 
 	slog.Debug("sending synthesize event to Piper", "text", text, "text_length", len(text))
 	event := wyoming.NewSynthesizeEvent(text)
 	if err := client.WriteEvent(event, nil); err != nil {
-		return nil, fmt.Errorf("failed to send synthesize event: %w", err)
+		return Audio{}, fmt.Errorf("failed to send synthesize event: %w", err)
 	}
 
 	slog.Debug("synthesize event sent, waiting for audio response from Piper")
@@ -70,7 +70,7 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) ([]byt
 	for {
 		evt, payload, err := client.ReadEventWithTimeout(120 * time.Second)
 		if err != nil {
-			return nil, fmt.Errorf("failed to read event from Piper: %w", err)
+			return Audio{}, fmt.Errorf("failed to read event from Piper: %w", err)
 		}
 
 		slog.Debug("received event from Piper", "type", evt.Type)
@@ -79,7 +79,7 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) ([]byt
 		case wyoming.EventAudioStart:
 			audioStartData, err := evt.GetAudioStartData()
 			if err != nil {
-				return nil, fmt.Errorf("failed to parse audio-start data: %w", err)
+				return Audio{}, fmt.Errorf("failed to parse audio-start data: %w", err)
 			}
 			sampleRate = audioStartData.Rate
 			sampleWidth = audioStartData.Width
@@ -94,16 +94,39 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) ([]byt
 
 		case wyoming.EventAudioStop:
 			slog.Info("received audio-stop from Piper", "total_size", len(audioData))
-			return audioData, nil
+			return s.audio(audioData, sampleRate, sampleWidth, channels), nil
 
 		case wyoming.EventSynthesizeStopped:
 			slog.Info("received synthesize-stopped from Piper", "total_size", len(audioData))
-			return audioData, nil
+			return s.audio(audioData, sampleRate, sampleWidth, channels), nil
 
 		default:
 			slog.Debug("unhandled event from Piper", "type", evt.Type)
 		}
 	}
+}
+
+func (s *WyomingSynthesizer) audio(pcm []byte, rate, widthBytes, channels int) Audio {
+	sampleRate, bitDepth, channelCount := formatOrDefault(rate, widthBytes, channels)
+
+	return Audio{PCM: pcm, SampleRate: sampleRate, BitDepth: bitDepth, Channels: channelCount}
+}
+
+// formatOrDefault converts a Wyoming audio format to a bit depth and fills in
+// Piper's usual 22050 Hz, 16-bit, mono for any value the server did not send.
+func formatOrDefault(rate, widthBytes, channels int) (sampleRate, bitDepth, channelCount int) {
+	sampleRate, bitDepth, channelCount = rate, widthBytes*8, channels
+	if sampleRate == 0 {
+		sampleRate = 22050
+	}
+	if bitDepth == 0 {
+		bitDepth = 16
+	}
+	if channelCount == 0 {
+		channelCount = 1
+	}
+
+	return sampleRate, bitDepth, channelCount
 }
 
 func (s *WyomingSynthesizer) Close() error {

@@ -33,16 +33,16 @@ func (p *ReplyPhase) Run(ctx context.Context, response string) (func(), error) {
 
 	p.commands <- esphome.Command{Type: esphome.CommandTTSStart, Payload: esphome.TTSEndPayload{Text: response}}
 
-	pcmData, err := p.synthesizer.Synthesize(ctx, response)
+	audio, err := p.synthesizer.Synthesize(ctx, response)
 	if err != nil {
 		slog.Error("reply phase: failed to synthesize", "error", err)
 		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
 		return nil, err
 	}
 
-	slog.Info("reply phase: synthesized audio", "pcm_size", len(pcmData))
+	slog.Info("reply phase: synthesized audio", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
 
-	wavPath, err := tts.SaveWAVFile(pcmData, 22050, 16, 1, p.storagePath)
+	wavPath, err := tts.SaveWAVFile(audio.PCM, audio.SampleRate, audio.BitDepth, audio.Channels, p.storagePath)
 	if err != nil {
 		slog.Error("reply phase: failed to save WAV", "error", err)
 		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
