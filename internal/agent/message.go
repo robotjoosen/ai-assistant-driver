@@ -48,6 +48,8 @@ type Message struct {
 	Text     string
 	At       time.Time
 	Deadline time.Time
+	// Speak asks for the reply to be spoken as well as delivered to the origin.
+	Speak bool
 }
 
 // Reply is the agent's answer to one Message.
@@ -55,6 +57,8 @@ type Reply struct {
 	InReplyTo string
 	Origin    Origin
 	Text      string
+	// Speak is copied from the message: the reply should also be spoken.
+	Speak bool
 }
 
 // Exchange pairs a message with its reply.

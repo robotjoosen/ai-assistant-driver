@@ -202,6 +202,27 @@ func TestAgent_UsesChannelThinkerAndHint(t *testing.T) {
 	}
 }
 
+func TestAgent_UsesSpeakHintWhenSpeakRequested(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: sshOrigin, Text: "typed", Speak: true})
+	h.outbox.next(t)
+
+	if len(h.ssh.calls) != 1 || h.ssh.calls[0] != (thinkCall{"typed", SpeakHint}) {
+		t.Errorf("ssh thinker calls = %v, want one typed call with SpeakHint", h.ssh.calls)
+	}
+}
+
+func TestAgent_CopiesSpeakToReply(t *testing.T) {
+	h := startAgent(t, testDeadline)
+	h.put(t, Message{ID: "1", Origin: sshOrigin, Text: "spoken please", Speak: true})
+	h.put(t, Message{ID: "2", Origin: sshOrigin, Text: "quiet"})
+
+	first, second := h.outbox.next(t), h.outbox.next(t)
+	if !first.Reply.Speak || second.Reply.Speak {
+		t.Errorf("Reply.Speak = %v, %v, want true then false", first.Reply.Speak, second.Reply.Speak)
+	}
+}
+
 func TestAgent_SkipsExpiredMessage(t *testing.T) {
 	h := startAgent(t, testDeadline)
 	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "stale", Deadline: time.Now().Add(-time.Minute)})

@@ -115,3 +115,92 @@ func TestRouter_NoSinkReturnsErrNoSink(t *testing.T) {
 		t.Fatalf("Send() error = %v, want ErrNoSink", err)
 	}
 }
+
+type fakeSpeaker struct {
+	texts []string
+	err   error
+}
+
+func (s *fakeSpeaker) Speak(_ context.Context, text string) error {
+	s.texts = append(s.texts, text)
+	return s.err
+}
+
+func speakExchange(origin Origin, speak bool, text string) Exchange {
+	ex := exchangeFrom(origin)
+	ex.Message.Speak = speak
+	ex.Reply.Speak = speak
+	ex.Reply.Text = text
+	return ex
+}
+
+func TestRouter_SpeaksOnlyWhenRequested(t *testing.T) {
+	tests := []struct {
+		name      string
+		speak     bool
+		text      string
+		withSpeak bool
+		want      []string
+	}{
+		{"requested", true, "hello", true, []string{"hello"}},
+		{"not_requested", false, "hello", true, nil},
+		{"empty_reply", true, "", true, nil},
+		{"no_speaker_set", true, "hello", false, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			router := NewRouter()
+			ssh := &fakeSink{}
+			router.Register(ChannelSSH, ssh)
+			speaker := &fakeSpeaker{}
+			if tt.withSpeak {
+				router.SetSpeaker(speaker)
+			}
+
+			if err := router.Send(context.Background(), speakExchange(sshOrigin, tt.speak, tt.text)); err != nil {
+				t.Fatalf("Send() error = %v", err)
+			}
+			if len(ssh.replies) != 1 {
+				t.Fatalf("sink got %d replies, want 1", len(ssh.replies))
+			}
+			if len(speaker.texts) != len(tt.want) || (len(tt.want) == 1 && speaker.texts[0] != tt.want[0]) {
+				t.Errorf("spoken = %v, want %v", speaker.texts, tt.want)
+			}
+		})
+	}
+}
+
+func TestRouter_SpeakerErrorDoesNotBlockDelivery(t *testing.T) {
+	router := NewRouter()
+	ssh := &fakeSink{}
+	router.Register(ChannelSSH, ssh)
+	speakErr := errors.New("device offline")
+	router.SetSpeaker(&fakeSpeaker{err: speakErr})
+
+	err := router.Send(context.Background(), speakExchange(sshOrigin, true, "hello"))
+	if !errors.Is(err, speakErr) {
+		t.Fatalf("Send() error = %v, want %v", err, speakErr)
+	}
+	if len(ssh.replies) != 1 {
+		t.Fatalf("sink got %d replies, want 1", len(ssh.replies))
+	}
+}
+
+func TestRouter_NeverSpeaksVoiceOrigin(t *testing.T) {
+	router := NewRouter()
+	router.Register(ChannelVoice, &fakeSink{})
+	observer := &fakeObserver{}
+	router.AddObserver(observer)
+	speaker := &fakeSpeaker{}
+	router.SetSpeaker(speaker)
+
+	if err := router.Send(context.Background(), speakExchange(voiceOrigin, true, "hello")); err != nil {
+		t.Fatalf("Send() error = %v", err)
+	}
+	if len(speaker.texts) != 0 {
+		t.Errorf("spoken = %v, want nothing for a voice exchange", speaker.texts)
+	}
+	if len(observer.exchanges) != 1 {
+		t.Errorf("observer saw %d exchanges, want 1", len(observer.exchanges))
+	}
+}
