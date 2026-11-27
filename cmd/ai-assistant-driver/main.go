@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
+	"github.com/robotjoosen/ai-assistant-driver/internal/chat"
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 )
@@ -23,6 +26,16 @@ func main() {
 	// the server or connect to ESPHome.
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println(version)
+		return
+	}
+
+	// Also before loadConfiguration: the chat client needs no ESPHome or LLM settings.
+	if len(os.Args) > 1 && os.Args[1] == "chat" {
+		if err := runChat(); err != nil {
+			slog.Error("chat failed", "error", err)
+			os.Exit(1)
+		}
+
 		return
 	}
 
@@ -107,6 +120,14 @@ func main() {
 	router := agent.NewRouter()
 	router.Register(agent.ChannelVoice, ctrl)
 
+	chatSocketPath := cfg.Chat.SocketPath
+	if chatSocketPath == "" {
+		chatSocketPath = chat.DefaultSocketPath()
+	}
+	chatServer := chat.NewServer(chatSocketPath, inbox)
+	router.Register(agent.ChannelSSH, chatServer)
+	router.AddObserver(chatServer)
+
 	assistant := agent.New(agent.Config{
 		Inbox:  inbox,
 		Outbox: router,
@@ -132,10 +153,35 @@ func main() {
 
 	slog.Info("HTTP server started", "url", httpServer.URL())
 
+	if err := chatServer.Start(shutdownMgr.Context()); err != nil {
+		slog.Error("setup failed", "error", fmt.Errorf("failed to start chat server: %w", err))
+		shutdownMgr.Cancel()
+		<-shutdownMgr.Done()
+		return
+	}
+	shutdownMgr.Add(func() {
+		if err := chatServer.Close(); err != nil {
+			slog.Warn("closing chat server", "error", err)
+		}
+	})
+
 	slog.Info("listening for voice assistant events and audio")
 
 	go ctrl.Run(shutdownMgr.Context())
 	go assistant.Run(shutdownMgr.Context())
 
 	<-shutdownMgr.Done()
+}
+
+// runChat runs the interactive chat client until stdin ends or the user interrupts.
+func runChat() error {
+	socketPath := os.Getenv(chat.EnvSocketPath)
+	if socketPath == "" {
+		socketPath = chat.DefaultSocketPath()
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	return chat.RunClient(ctx, socketPath, os.Stdin, os.Stdout)
 }

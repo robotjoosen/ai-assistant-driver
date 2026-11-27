@@ -26,6 +26,14 @@ type Config struct {
 	Weather        WeatherConfig
 	API            APIConfig
 	Agent          AgentConfig
+	Chat           ChatConfig
+}
+
+// ChatConfig configures the SSH chat channel.
+type ChatConfig struct {
+	// SocketPath is the unix socket the chat client connects to; empty means
+	// the chat package's default path.
+	SocketPath string `env:"CHAT_SOCKET_PATH"`
 }
 
 // AgentConfig holds the timeouts of the voice-to-agent round trip.

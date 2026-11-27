@@ -12,6 +12,8 @@ type Sink interface {
 }
 
 // Observer is told about voice exchanges, so other channels can follow along.
+// Observe runs on the agent's single worker goroutine and has no context, so it
+// must not block: a slow observer would stop the whole agent.
 type Observer interface {
 	Observe(ex Exchange)
 }
