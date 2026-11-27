@@ -12,6 +12,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/http"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm/ollama"
+	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/openwrt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/speedtest"
@@ -120,9 +121,8 @@ func newHistoryManager(cfg *config.Config, llmClient llm.Client) (*history.Conve
 	return manager, nil
 }
 
-func newToolExecutor(cfg *config.Config) *llm.ToolExecutor {
-	executor := llm.NewToolExecutor()
-
+// newNativeTools registers the built-in tools once and returns them.
+func newNativeTools(cfg *config.Config) []llm.Tool {
 	openwrtClient := openwrt.NewClient(
 		cfg.OpenWrt.Host,
 		cfg.OpenWrt.Port,
@@ -140,13 +140,17 @@ func newToolExecutor(cfg *config.Config) *llm.ToolExecutor {
 	speedtestClient := speedtest.NewClient()
 	speedtest.Register(speedtestClient)
 
-	registeredTools := llm.GetTools()
-	if len(registeredTools) > 0 {
-		executor.Register(registeredTools...)
-		slog.Info("tool executor initialized", "tool_count", len(registeredTools))
-	} else {
-		slog.Info("tool executor initialized", "tool_count", 0)
-	}
+	tools := llm.GetTools()
+	slog.Info("native tools registered", "tool_count", len(tools))
 
-	return executor
+	return tools
+}
+
+// newThinkingPhase builds a thinking phase with its own tool executor, so each
+// channel can get its own tool set.
+func newThinkingPhase(llmClient llm.Client, historyManager *history.ConversationManager, tools []llm.Tool) *phases.ThinkingPhase {
+	executor := llm.NewToolExecutor()
+	executor.Register(tools...)
+
+	return phases.NewThinkingPhase(llmClient, historyManager, executor)
 }

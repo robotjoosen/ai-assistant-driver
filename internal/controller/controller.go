@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
+	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
-	"github.com/robotjoosen/ai-assistant-driver/internal/history"
-	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
@@ -55,13 +55,17 @@ type RGB struct {
 	B int
 }
 
+// DefaultReplyTimeout is how long the controller waits for the agent's reply
+// when Config.ReplyTimeout is not set.
+const DefaultReplyTimeout = 3 * time.Minute
+
+// Config wires a Controller. ReplyTimeout <= 0 means DefaultReplyTimeout.
 type Config struct {
 	STT            stt.Transcriber
-	LLMClient      llm.Client
 	TTSSynthesizer tts.Synthesizer
-	HistoryManager *history.ConversationManager
-	ToolExecutor   *llm.ToolExecutor
 	WAVServer      phases.WAVServer
+	Inbox          agent.Inbox
+	ReplyTimeout   time.Duration
 	Conversational ConversationalConfig
 }
 
@@ -75,6 +79,12 @@ type Controller struct {
 	transcript  string
 	llmResponse string
 	ttsCleanup  func()
+
+	// pendingID is the id of the voice message awaiting its reply, set while thinking.
+	pendingID     string
+	thinkingTimer *time.Timer
+	// replies carries Deliver's replies to Run, keeping all state on one goroutine.
+	replies chan agent.Reply
 
 	voiceAssistantEvents <-chan esphome.VoiceAssistantEvent
 	audioEvents          <-chan esphome.AudioEvent
@@ -93,8 +103,13 @@ func New(
 	commands chan<- esphome.Command,
 	getMediaPlayerKey func() uint32,
 ) *Controller {
+	if cfg.ReplyTimeout <= 0 {
+		cfg.ReplyTimeout = DefaultReplyTimeout
+	}
+
 	return &Controller{
 		config:               cfg,
+		replies:              make(chan agent.Reply, 1),
 		phase:                PhaseIdle,
 		voiceAssistantEvents: voiceAssistantEvents,
 		getMediaPlayerKey:    getMediaPlayerKey,
@@ -102,6 +117,19 @@ func New(
 		mediaPlayerEvents:    mediaPlayerEvents,
 		commands:             commands,
 		errors:               make(chan ErrorEvent, 10),
+	}
+}
+
+var _ agent.Sink = (*Controller)(nil)
+
+// Deliver hands the agent's reply to Run, which speaks it. It never touches
+// controller state, so it is safe to call from the agent goroutine.
+func (c *Controller) Deliver(ctx context.Context, reply agent.Reply) error {
+	select {
+	case c.replies <- reply:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("delivering reply to the controller: %w", ctx.Err())
 	}
 }
 
@@ -126,6 +154,10 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleAudioEvent(audio)
 		case mediaPlayer := <-c.mediaPlayerEvents:
 			c.handleMediaPlayerEvent(mediaPlayer)
+		case reply := <-c.replies:
+			c.handleReply(reply)
+		case <-c.thinkingTimeout():
+			c.handleThinkingTimeout()
 		}
 	}
 }

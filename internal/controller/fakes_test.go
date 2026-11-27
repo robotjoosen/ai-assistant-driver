@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 
+	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
@@ -43,3 +44,24 @@ func (f *fakeTranscriber) Close() error          { return nil }
 func (f *fakeTranscriber) Reset()                {}
 func (f *fakeTranscriber) ResetVAD()             {}
 func (f *fakeTranscriber) SilenceDetected() bool { return f.silence }
+
+// fakeInbox records the messages put on it and fails with err when set.
+type fakeInbox struct {
+	messages []agent.Message
+	err      error
+}
+
+func (f *fakeInbox) Put(msg agent.Message) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.messages = append(f.messages, msg)
+
+	return nil
+}
+
+func (f *fakeInbox) Next(ctx context.Context) (agent.Message, error) {
+	<-ctx.Done()
+
+	return agent.Message{}, ctx.Err()
+}

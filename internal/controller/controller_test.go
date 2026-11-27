@@ -1,16 +1,61 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
 
+var testAudio = tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}
+
+// listeningController returns a controller in the listening phase whose transcriber
+// hears text and detects silence on the first audio chunk.
+func listeningController(t *testing.T, text string, inbox *fakeInbox) (*Controller, chan esphome.Command) {
+	t.Helper()
+
+	commands := make(chan esphome.Command, 16)
+	c := New(Config{
+		STT:            &fakeTranscriber{text: text, silence: true},
+		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
+		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
+		Inbox:          inbox,
+		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+	}, nil, nil, nil, commands, nil)
+	c.phase = PhaseListening
+
+	return c, commands
+}
+
+func drainCommands(commands chan esphome.Command) []esphome.Command {
+	close(commands)
+
+	var drained []esphome.Command
+	for cmd := range commands {
+		drained = append(drained, cmd)
+	}
+
+	return drained
+}
+
+func hasCommand(commands []esphome.Command, want esphome.CommandType) bool {
+	for _, cmd := range commands {
+		if cmd.Type == want {
+			return true
+		}
+	}
+
+	return false
+}
+
 func TestController_ReplyServesWAVAndSendsTTSEnd(t *testing.T) {
 	commands := make(chan esphome.Command, 8)
 	c := New(Config{
-		TTSSynthesizer: fakeSynthesizer{audio: tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}},
+		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
 		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
 	}, nil, nil, nil, commands, nil)
@@ -19,10 +64,8 @@ func TestController_ReplyServesWAVAndSendsTTSEnd(t *testing.T) {
 
 	c.handleReplyStart()
 
-	close(commands)
-
 	var audioURL string
-	for cmd := range commands {
+	for _, cmd := range drainCommands(commands) {
 		if cmd.Type != esphome.CommandTTSEnd {
 			continue
 		}
@@ -38,5 +81,188 @@ func TestController_ReplyServesWAVAndSendsTTSEnd(t *testing.T) {
 	}
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
+func TestController_TranscriptGoesToInbox(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, _ := listeningController(t, "turn on the light", inbox)
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	if len(inbox.messages) != 1 {
+		t.Fatalf("inbox has %d messages, want 1", len(inbox.messages))
+	}
+	msg := inbox.messages[0]
+	if msg.Origin.Channel != agent.ChannelVoice {
+		t.Errorf("channel = %q, want %q", msg.Origin.Channel, agent.ChannelVoice)
+	}
+	if msg.Text != "turn on the light" {
+		t.Errorf("text = %q, want %q", msg.Text, "turn on the light")
+	}
+	if msg.ID == "" {
+		t.Error("message ID is empty")
+	}
+	if msg.Deadline.IsZero() {
+		t.Error("deadline is zero")
+	}
+	if c.phase != PhaseThinking {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseThinking)
+	}
+}
+
+func TestController_EmptyTranscriptDoesNotUseInbox(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, _ := listeningController(t, "", inbox)
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	if len(inbox.messages) != 0 {
+		t.Errorf("inbox has %d messages, want 0", len(inbox.messages))
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
+func TestController_InboxFullReturnsToIdle(t *testing.T) {
+	inbox := &fakeInbox{err: agent.ErrInboxFull}
+	c, commands := listeningController(t, "hello", inbox)
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted")
+	}
+	select {
+	case event := <-c.Errors():
+		if event.Message == "" {
+			t.Error("error event has no message")
+		}
+	default:
+		t.Error("no error event sent")
+	}
+}
+
+func TestController_DeliveredReplyIsSpoken(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
+
+	var audioURL string
+	for _, cmd := range drainCommands(commands) {
+		if payload, ok := cmd.Payload.(esphome.TTSEndPayload); ok && cmd.Type == esphome.CommandTTSEnd {
+			audioURL = payload.AudioURL
+		}
+	}
+	if audioURL != "http://x/a.wav" {
+		t.Errorf("TTSEnd AudioURL = %q, want %q", audioURL, "http://x/a.wav")
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if c.thinkingTimer != nil {
+		t.Error("thinking timer still set after reply")
+	}
+}
+
+func TestController_DropsReplyForOtherMessage(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+	for len(commands) > 0 {
+		<-commands
+	}
+
+	c.handleReply(agent.Reply{InReplyTo: "some-other-message", Text: "stale"})
+
+	if got := drainCommands(commands); len(got) != 0 {
+		t.Errorf("got %d commands, want none", len(got))
+	}
+	if c.phase != PhaseThinking {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseThinking)
+	}
+}
+
+func TestController_EmptyReplyReturnsToIdle(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID})
+
+	got := drainCommands(commands)
+	if hasCommand(got, esphome.CommandTTSStart) {
+		t.Error("empty reply was spoken")
+	}
+	if !hasCommand(got, esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted")
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
+func TestController_ReplyTimeoutReturnsToIdle(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.config.ReplyTimeout = 10 * time.Millisecond
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Run(ctx)
+	}()
+
+	testTimeout := time.After(5 * time.Second)
+waitForEnd:
+	for {
+		select {
+		case cmd := <-commands:
+			if cmd.Type == esphome.CommandVoiceAssistantEnd {
+				break waitForEnd
+			}
+		case <-testTimeout:
+			t.Fatal("timed out waiting for CommandVoiceAssistantEnd")
+		}
+	}
+
+	// The reply buffer holds one reply, so the second Deliver only returns once
+	// Run has taken the first: after Run stops, the late reply was handled.
+	late := agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "too late"}
+	for range 2 {
+		if err := c.Deliver(ctx, late); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+	}
+	cancel()
+	<-done
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if hasCommand(drainCommands(commands), esphome.CommandTTSStart) {
+		t.Error("late reply was spoken")
+	}
+}
+
+func TestController_DeliverHonoursContext(t *testing.T) {
+	c := New(Config{}, nil, nil, nil, make(chan esphome.Command, 1), nil)
+	if err := c.Deliver(context.Background(), agent.Reply{}); err != nil {
+		t.Fatalf("first Deliver fills the buffer, got %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Deliver(ctx, agent.Reply{}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Deliver on a full buffer with a done context = %v, want context.Canceled", err)
 	}
 }

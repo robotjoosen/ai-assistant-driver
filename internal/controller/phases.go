@@ -2,8 +2,12 @@ package controller
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"time"
 
+	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 )
@@ -130,34 +134,98 @@ func (c *Controller) handleThinkingStart() {
 		return
 	}
 
-	c.phase = PhaseThinking
-	slog.Info("thinking phase started", "transcript", c.transcript)
+	now := time.Now()
+	msg := agent.Message{
+		ID:       agent.NewMessageID(),
+		Origin:   agent.Origin{Channel: agent.ChannelVoice},
+		Text:     c.transcript,
+		At:       now,
+		Deadline: now.Add(c.config.ReplyTimeout),
+	}
 
-	thinkingPhase := phases.NewThinkingPhase(c.config.LLMClient, c.config.HistoryManager, c.config.ToolExecutor)
-	response := thinkingPhase.Run(context.Background(), c.transcript, "")
+	if err := c.config.Inbox.Put(msg); err != nil {
+		slog.Error("failed to queue voice message", "error", err)
+		c.abortThinking(fmt.Errorf("queueing voice message: %w", err))
 
-	if response == "" {
-		slog.Error("no response from LLM")
-		c.sendError(ErrorEvent{
-			Phase:       PhaseThinking,
-			Message:     "no response from LLM",
-			Recoverable: false,
-		})
-		c.phase = PhaseIdle
 		return
 	}
 
-	c.llmResponse = response
-	slog.Info("LLM response received",
-		slog.Int("response_length", len(response)),
-		slog.String("response", response),
-	)
+	c.phase = PhaseThinking
+	c.pendingID = msg.ID
+	c.thinkingTimer = time.NewTimer(c.config.ReplyTimeout)
+	slog.Info("thinking phase started", "id", msg.ID, "transcript", c.transcript)
+}
 
-	if c.config.HistoryManager != nil {
-		c.config.HistoryManager.AddMessage(c.transcript, c.llmResponse)
+// handleReply speaks the agent's reply when it answers the pending message and
+// drops it otherwise (late, stale or unsolicited).
+func (c *Controller) handleReply(reply agent.Reply) {
+	if c.phase != PhaseThinking || reply.InReplyTo != c.pendingID {
+		slog.Info("dropping reply",
+			"in_reply_to", reply.InReplyTo, "pending", c.pendingID, "phase", c.phase.String())
+
+		return
 	}
 
+	c.stopThinkingTimer()
+
+	if reply.Text == "" {
+		slog.Error("no response from LLM")
+		c.abortThinking(errors.New("no response from LLM"))
+
+		return
+	}
+
+	c.llmResponse = reply.Text
+	slog.Info("LLM response received", slog.Int("response_length", len(reply.Text)))
+
 	c.handleReplyStart()
+}
+
+func (c *Controller) handleThinkingTimeout() {
+	c.thinkingTimer = nil
+
+	if c.phase != PhaseThinking {
+		return
+	}
+
+	slog.Warn("timed out waiting for the agent's reply", "id", c.pendingID)
+	c.abortThinking(errors.New("timed out waiting for reply"))
+}
+
+// abortThinking reports err, returns to idle and tells the device the run is over.
+func (c *Controller) abortThinking(err error) {
+	c.sendError(ErrorEvent{
+		Phase:       PhaseThinking,
+		Message:     err.Error(),
+		Recoverable: true,
+	})
+	c.reset()
+	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+}
+
+// thinkingTimeout is the timer's channel, or nil (never ready) when no timer runs.
+func (c *Controller) thinkingTimeout() <-chan time.Time {
+	if c.thinkingTimer == nil {
+		return nil
+	}
+
+	return c.thinkingTimer.C
+}
+
+func (c *Controller) stopThinkingTimer() {
+	if c.thinkingTimer != nil {
+		c.thinkingTimer.Stop()
+		c.thinkingTimer = nil
+	}
+}
+
+// reset returns to idle and forgets the conversation turn in flight.
+func (c *Controller) reset() {
+	c.stopThinkingTimer()
+	c.phase = PhaseIdle
+	c.pendingID = ""
+	c.transcript = ""
+	c.llmResponse = ""
 }
 
 func (c *Controller) handleReplyStart() {
@@ -165,6 +233,8 @@ func (c *Controller) handleReplyStart() {
 		return
 	}
 
+	c.stopThinkingTimer()
+	c.pendingID = ""
 	c.phase = PhaseReply
 	slog.Info("reply phase started")
 
@@ -177,17 +247,13 @@ func (c *Controller) handleReplyStart() {
 			Message:     err.Error(),
 			Recoverable: false,
 		})
-		c.phase = PhaseIdle
-		c.transcript = ""
-		c.llmResponse = ""
+		c.reset()
 		slog.Info("reply phase completed")
 		return
 	}
 
 	c.ttsCleanup = cleanup
-	c.phase = PhaseIdle
-	c.transcript = ""
-	c.llmResponse = ""
+	c.reset()
 	slog.Info("reply phase completed")
 }
 
@@ -198,9 +264,7 @@ func (c *Controller) handleIdleOrError() {
 
 	slog.Info("transitioning to idle", "previous_phase", c.phase.String())
 
-	c.phase = PhaseIdle
-	c.transcript = ""
-	c.llmResponse = ""
+	c.reset()
 }
 
 func (c *Controller) sendError(err ErrorEvent) {

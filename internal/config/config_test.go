@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestLoad_Success(t *testing.T) {
@@ -108,5 +109,28 @@ func TestLLMConfig_BaseURL(t *testing.T) {
 				t.Errorf("BaseURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoad_AgentTimeouts(t *testing.T) {
+	t.Setenv("ESP_HOME_ADDRESS", "192.168.1.100:6053")
+	t.Setenv("LLM_MODEL", "llama3.2")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Agent.VoiceReplyTimeout != 3*time.Minute || cfg.Agent.MessageTimeout != 2*time.Minute {
+		t.Errorf("default timeouts = %v / %v, want 3m / 2m", cfg.Agent.VoiceReplyTimeout, cfg.Agent.MessageTimeout)
+	}
+
+	t.Setenv("VOICE_REPLY_TIMEOUT", "30s")
+	t.Setenv("AGENT_MESSAGE_TIMEOUT", "45s")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Agent.VoiceReplyTimeout != 30*time.Second || cfg.Agent.MessageTimeout != 45*time.Second {
+		t.Errorf("timeouts = %v / %v, want 30s / 45s", cfg.Agent.VoiceReplyTimeout, cfg.Agent.MessageTimeout)
 	}
 }

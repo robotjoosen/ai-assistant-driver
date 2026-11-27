@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
@@ -24,6 +25,15 @@ type Config struct {
 	OpenWrt        OpenWrtConfig
 	Weather        WeatherConfig
 	API            APIConfig
+	Agent          AgentConfig
+}
+
+// AgentConfig holds the timeouts of the voice-to-agent round trip.
+type AgentConfig struct {
+	// VoiceReplyTimeout is how long the voice channel waits for the agent's reply.
+	VoiceReplyTimeout time.Duration `env:"VOICE_REPLY_TIMEOUT"`
+	// MessageTimeout bounds the agent's handling of one message.
+	MessageTimeout time.Duration `env:"AGENT_MESSAGE_TIMEOUT"`
 }
 
 type ConversationalConfig struct {
@@ -112,6 +122,10 @@ func Load() (*Config, error) {
 		},
 		API: APIConfig{
 			Enabled: true,
+		},
+		Agent: AgentConfig{
+			VoiceReplyTimeout: 3 * time.Minute,
+			MessageTimeout:    2 * time.Minute,
 		},
 	}
 
