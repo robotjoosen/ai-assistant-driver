@@ -8,6 +8,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
+	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 	"github.com/robotjoosen/ai-assistant-driver/internal/stt"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
@@ -60,6 +61,7 @@ type Config struct {
 	TTSSynthesizer tts.Synthesizer
 	HistoryManager *history.ConversationManager
 	ToolExecutor   *llm.ToolExecutor
+	WAVServer      phases.WAVServer
 	Conversational ConversationalConfig
 }
 

@@ -168,7 +168,7 @@ func (c *Controller) handleReplyStart() {
 	c.phase = PhaseReply
 	slog.Info("reply phase started")
 
-	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, nil, c.commands, c.config.Conversational.StoragePath)
+	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, c.config.WAVServer, c.commands, c.config.Conversational.StoragePath)
 	cleanup, err := replyPhase.Run(context.Background(), c.llmResponse)
 	if err != nil {
 		slog.Error("reply phase failed", "error", err)

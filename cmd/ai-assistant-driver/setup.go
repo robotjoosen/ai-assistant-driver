@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/config"
-	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
 	"github.com/robotjoosen/ai-assistant-driver/internal/http"
@@ -86,19 +85,15 @@ func newLLMClient(cfg *config.Config) (llm.Client, error) {
 	return client, nil
 }
 
-func newHTTPServer(cfg *config.Config, ttsSynthesizer tts.Synthesizer, ctrl *controller.Controller) (*http.Server, error) {
+// newHTTPServer builds the HTTP server without starting it. The controller is
+// attached with SetController afterwards because it needs the server as its
+// WAV server first.
+func newHTTPServer(cfg *config.Config, ttsSynthesizer tts.Synthesizer) *http.Server {
 	server := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
 	server.SetTTSSynthesizer(ttsSynthesizer)
 	server.SetAPIKey(cfg.API.APIKey)
-	server.SetController(ctrl)
 
-	if err := server.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start HTTP server: %w", err)
-	}
-
-	slog.Info("HTTP server started", "url", server.URL())
-
-	return server, nil
+	return server
 }
 
 func newTTSSynthesizer(ctx context.Context, cfg *config.Config) (tts.Synthesizer, error) {

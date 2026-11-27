@@ -76,6 +76,8 @@ func main() {
 
 	toolExecutor := newToolExecutor(cfg)
 
+	httpServer := newHTTPServer(cfg, ttsSynthesizer)
+
 	ctrl := controller.New(
 		controller.Config{
 			STT:            sttClient,
@@ -83,6 +85,7 @@ func main() {
 			TTSSynthesizer: ttsSynthesizer,
 			HistoryManager: historyManager,
 			ToolExecutor:   toolExecutor,
+			WAVServer:      httpServer,
 			Conversational: controller.ConversationalConfig{
 				StoragePath: cfg.Conversational.StoragePath,
 			},
@@ -94,14 +97,17 @@ func main() {
 		esphomeClient.MediaPlayerKey,
 	)
 
-	httpServer, err := newHTTPServer(cfg, ttsSynthesizer, ctrl)
-	if err != nil {
-		slog.Error("setup failed", "error", err)
+	httpServer.SetController(ctrl)
+
+	if err := httpServer.Start(); err != nil {
+		slog.Error("setup failed", "error", fmt.Errorf("failed to start HTTP server: %w", err))
 		shutdownMgr.Cancel()
 		<-shutdownMgr.Done()
 		return
 	}
 	shutdownMgr.Add(func() { httpServer.Close() })
+
+	slog.Info("HTTP server started", "url", httpServer.URL())
 
 	slog.Info("listening for voice assistant events and audio")
 
