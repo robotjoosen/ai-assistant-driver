@@ -16,10 +16,19 @@ type Detector struct {
 	framesProcessed int
 	isLearning      bool
 
+	minSpeechFrames int
+	maxWaitFrames   int
+	maxSpeechFrames int
+
+	speechRun    int
+	waitFrames   int
+	speechFrames int
 	silentFrames int
 	wasSpeaking  bool
 	speechEnded  bool
 }
+
+const frameDurationMs = 32
 
 type Option func(*Detector)
 
@@ -51,12 +60,36 @@ func WithLearningFrames(frames int) Option {
 	}
 }
 
+// WithMinSpeechFrames sets how many consecutive loud frames confirm speech.
+func WithMinSpeechFrames(frames int) Option {
+	return func(d *Detector) {
+		d.minSpeechFrames = max(frames, 1)
+	}
+}
+
+// WithMaxWaitMs sets how long to wait for speech to start before giving up.
+func WithMaxWaitMs(ms int) Option {
+	return func(d *Detector) {
+		d.maxWaitFrames = max(ms/frameDurationMs, 1)
+	}
+}
+
+// WithMaxSpeechMs sets the longest utterance before speech is force-ended.
+func WithMaxSpeechMs(ms int) Option {
+	return func(d *Detector) {
+		d.maxSpeechFrames = max(ms/frameDurationMs, 1)
+	}
+}
+
 func NewDetector(options ...Option) *Detector {
 	d := &Detector{
 		threshold:        0,
 		thresholdRatio:   2.5,
 		minSilenceFrames: 31,
 		learningFrames:   16,
+		minSpeechFrames:  3,
+		maxWaitFrames:    8000 / frameDurationMs,
+		maxSpeechFrames:  20000 / frameDurationMs,
 		sampleRate:       16000,
 		bitsPerSample:    16,
 		noiseFloor:       0,
@@ -98,7 +131,6 @@ func (d *Detector) ProcessAudio(audioData []byte) (isSpeaking bool, silenceEnded
 			if d.threshold < 50 {
 				d.threshold = 50
 			}
-			d.wasSpeaking = true
 		}
 
 		return true, false
@@ -117,25 +149,58 @@ func (d *Detector) ProcessAudio(audioData []byte) (isSpeaking bool, silenceEnded
 		}
 	}
 
-	isBelowThreshold := rms < d.threshold
+	isLoud := rms >= d.threshold
 
-	if isBelowThreshold {
-		d.silentFrames++
-	} else {
-		d.silentFrames = 0
-		d.wasSpeaking = true
+	if !d.wasSpeaking {
+		return d.waitForSpeech(isLoud)
 	}
 
-	if d.silentFrames >= d.minSilenceFrames && d.wasSpeaking {
+	d.speechFrames++
+	if isLoud {
+		d.silentFrames = 0
+	} else {
+		d.silentFrames++
+	}
+
+	if d.silentFrames >= d.minSilenceFrames || d.speechFrames >= d.maxSpeechFrames {
 		d.speechEnded = true
 		return false, true
 	}
 
-	return d.wasSpeaking, false
+	return true, false
+}
+
+// waitForSpeech confirms speech after minSpeechFrames consecutive loud frames and
+// gives up after maxWaitFrames so a silent user cannot hold the session open.
+func (d *Detector) waitForSpeech(isLoud bool) (isSpeaking bool, silenceEnded bool) {
+	d.waitFrames++
+
+	if isLoud {
+		d.speechRun++
+	} else {
+		d.speechRun = 0
+	}
+
+	if d.speechRun >= d.minSpeechFrames {
+		d.wasSpeaking = true
+		d.silentFrames = 0
+		d.speechFrames = d.speechRun
+		return true, false
+	}
+
+	if d.waitFrames >= d.maxWaitFrames {
+		d.speechEnded = true
+		return false, true
+	}
+
+	return false, false
 }
 
 func (d *Detector) Reset() {
 	d.silentFrames = 0
+	d.speechRun = 0
+	d.waitFrames = 0
+	d.speechFrames = 0
 	d.wasSpeaking = false
 	d.speechEnded = false
 	d.framesProcessed = 0
