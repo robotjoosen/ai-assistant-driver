@@ -80,6 +80,20 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 	}
 }
 
+// newDialer returns a dialer with TCP keepalive so a device that vanishes without
+// closing the socket (reboot, power loss) surfaces as a read error in about 25 s.
+func newDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout: 10 * time.Second,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     10 * time.Second,
+			Interval: 5 * time.Second,
+			Count:    3,
+		},
+	}
+}
+
 func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -88,7 +102,7 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 		return nil
 	}
 
-	conn, err := net.DialTimeout("tcp", c.address, 10*time.Second)
+	conn, err := newDialer().Dial("tcp", c.address)
 	if err != nil {
 		slog.Error("failed to dial ESPHome device", "error", err)
 		return err
