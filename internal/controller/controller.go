@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
@@ -83,7 +84,16 @@ type ConversationalConfig struct {
 	StoragePath string
 }
 
+// status is what other goroutines may read of the controller.
+type status struct {
+	phase       Phase
+	transcript  string
+	llmResponse string
+}
+
 type Controller struct {
+	// published is the status after the last event; only Run writes the fields it copies.
+	published    atomic.Pointer[status]
 	config       Config
 	phase        Phase
 	transcript   string
@@ -208,7 +218,16 @@ func (c *Controller) Run(ctx context.Context) {
 		}
 
 		c.drainAnnouncements()
+		c.published.Store(&status{c.phase, c.transcript, c.llmResponse})
 	}
+}
+
+func (c *Controller) snapshot() status {
+	if s := c.published.Load(); s != nil {
+		return *s
+	}
+
+	return status{}
 }
 
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
@@ -259,21 +278,23 @@ func (c *Controller) finishPlayback() {
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
+// CurrentPhase, CurrentTranscript and CurrentLLMResponse are safe to call from any goroutine.
+// They report the state after the last event Run handled.
 func (c *Controller) CurrentPhase() Phase {
-	return c.phase
+	return c.snapshot().phase
 }
 
 func (c *Controller) CurrentTranscript() string {
-	return c.transcript
+	return c.snapshot().transcript
 }
 
 func (c *Controller) CurrentLLMResponse() string {
-	return c.llmResponse
+	return c.snapshot().llmResponse
 }
 
 func (c *Controller) TriggerListening() error {
-	if c.phase != PhaseIdle {
-		return fmt.Errorf("%w: current phase is %s, expected %s", ErrNotIdle, c.phase, PhaseIdle)
+	if phase := c.snapshot().phase; phase != PhaseIdle {
+		return fmt.Errorf("%w: current phase is %s, expected %s", ErrNotIdle, phase, PhaseIdle)
 	}
 	slog.Info("triggering listening mode")
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantStart}
@@ -281,8 +302,8 @@ func (c *Controller) TriggerListening() error {
 }
 
 func (c *Controller) TriggerTTS(text string) error {
-	if c.phase != PhaseIdle && c.phase != PhaseReply {
-		return fmt.Errorf("%w: cannot trigger TTS in %s phase", ErrInvalidPhase, c.phase)
+	if phase := c.snapshot().phase; phase != PhaseIdle && phase != PhaseReply {
+		return fmt.Errorf("%w: cannot trigger TTS in %s phase", ErrInvalidPhase, phase)
 	}
 	slog.Info("triggering TTS", "text", text)
 
