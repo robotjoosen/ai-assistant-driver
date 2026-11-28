@@ -75,6 +75,12 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 			slog.Debug("tool result", "call_id", result.CallID, "result", result.Result, "error", result.Error)
 		}
 
+		if reply, ok := p.toolExecutor.DirectReply(toolCalls, results); ok {
+			slog.Info("speaking the tool result directly", slog.Int("count", len(toolCalls)))
+
+			return reply
+		}
+
 		conversationContext = p.buildConversationContextWithToolResults(conversationContext, toolCalls, results)
 
 		callStarted = time.Now()

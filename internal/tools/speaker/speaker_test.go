@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type fakeController struct {
@@ -28,10 +29,10 @@ func TestTool_Execute(t *testing.T) {
 		wantResult string
 		wantErr    bool
 	}{
-		{"stop", map[string]any{"action": "stop"}, controller.SpeakerStop, "speaker stopped", false},
-		{"mute", map[string]any{"action": "mute"}, controller.SpeakerMute, "speaker muted", false},
-		{"unmute", map[string]any{"action": "unmute"}, controller.SpeakerUnmute, "speaker unmuted", false},
-		{"case_insensitive", map[string]any{"action": "Mute"}, controller.SpeakerMute, "speaker muted", false},
+		{"stop", map[string]any{"action": "stop"}, controller.SpeakerStop, "Speaker stopped.", false},
+		{"mute", map[string]any{"action": "mute"}, controller.SpeakerMute, "Speaker muted.", false},
+		{"unmute", map[string]any{"action": "unmute"}, controller.SpeakerUnmute, "Speaker unmuted.", false},
+		{"case_insensitive", map[string]any{"action": "Mute"}, controller.SpeakerMute, "Speaker muted.", false},
 		{"unknown_action", map[string]any{"action": "explode"}, "", "", true},
 		{"pause_is_not_offered", map[string]any{"action": "pause"}, "", "", true},
 		{"action_not_text", map[string]any{"action": float64(2)}, "", "", true},
@@ -95,5 +96,12 @@ func TestTool_SchemaListsEveryAction(t *testing.T) {
 
 	if tool.Name() != "control_speaker" {
 		t.Errorf("Name() = %q, want control_speaker", tool.Name())
+	}
+}
+
+func TestTool_IsSpokenDirectly(t *testing.T) {
+	direct, ok := NewTool(&fakeController{}).(llm.DirectReplier)
+	if !ok || !direct.Direct() {
+		t.Error("the result should be spoken directly")
 	}
 }

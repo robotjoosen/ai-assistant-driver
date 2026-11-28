@@ -52,22 +52,22 @@ func TestTool_Execute(t *testing.T) {
 		{
 			name:       "level_sets_fraction",
 			args:       map[string]any{"level": float64(40)},
-			wantResult: "volume set to 40%",
+			wantResult: "Volume set to 40 percent.",
 			check: func(t *testing.T, f *fakeController) {
 				if !f.setCall || f.level != 0.4 {
 					t.Errorf("SetVolume level = %v (called %v), want 0.4", f.level, f.setCall)
 				}
 			},
 		},
-		{name: "level_zero_is_valid", args: map[string]any{"level": float64(0)}, wantResult: "volume set to 0%"},
-		{name: "level_hundred_is_valid", args: map[string]any{"level": float64(100)}, wantResult: "volume set to 100%"},
+		{name: "level_zero_is_valid", args: map[string]any{"level": float64(0)}, wantResult: "Volume set to 0 percent."},
+		{name: "level_hundred_is_valid", args: map[string]any{"level": float64(100)}, wantResult: "Volume set to 100 percent."},
 		{name: "level_above_range", args: map[string]any{"level": float64(101)}, wantErr: true},
 		{name: "level_below_range", args: map[string]any{"level": float64(-1)}, wantErr: true},
 		{name: "level_not_a_number", args: map[string]any{"level": "loud"}, wantErr: true},
 		{
 			name:       "up",
 			args:       map[string]any{"change": "up"},
-			wantResult: "volume turned up",
+			wantResult: "Volume turned up.",
 			check: func(t *testing.T, f *fakeController) {
 				if f.ups != 1 || f.downs != 0 {
 					t.Errorf("ups = %d, downs = %d, want 1 and 0", f.ups, f.downs)
@@ -77,7 +77,7 @@ func TestTool_Execute(t *testing.T) {
 		{
 			name:       "down_is_case_insensitive",
 			args:       map[string]any{"change": "Down"},
-			wantResult: "volume turned down",
+			wantResult: "Volume turned down.",
 			check: func(t *testing.T, f *fakeController) {
 				if f.downs != 1 || f.ups != 0 {
 					t.Errorf("ups = %d, downs = %d, want 0 and 1", f.ups, f.downs)
@@ -163,9 +163,9 @@ func TestGetVolume(t *testing.T) {
 		want       string
 		wantErr    bool
 	}{
-		{"reports_percent", &fakeController{known: true, reported: 0.4}, "volume is 40%, not muted", false},
-		{"rounds_to_whole_percent", &fakeController{known: true, reported: 0.3}, "volume is 30%, not muted", false},
-		{"reports_mute", &fakeController{known: true, reported: 0.5, muted: true}, "volume is 50%, muted", false},
+		{"reports_percent", &fakeController{known: true, reported: 0.4}, "Volume is 40 percent, not muted.", false},
+		{"rounds_to_whole_percent", &fakeController{known: true, reported: 0.3}, "Volume is 30 percent, not muted.", false},
+		{"reports_mute", &fakeController{known: true, reported: 0.5, muted: true}, "Volume is 50 percent, muted.", false},
 		{"unknown_before_first_state", &fakeController{}, "", true},
 	}
 
@@ -180,5 +180,14 @@ func TestGetVolume(t *testing.T) {
 				t.Errorf("result = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTools_AreSpokenDirectly(t *testing.T) {
+	for _, tool := range NewTools(&fakeController{}) {
+		direct, ok := tool.(llm.DirectReplier)
+		if !ok || !direct.Direct() {
+			t.Errorf("%s should have its result spoken directly", tool.Name())
+		}
 	}
 }

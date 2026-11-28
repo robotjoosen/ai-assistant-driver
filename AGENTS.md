@@ -347,6 +347,10 @@ Tool availability per channel:
 - SSH can use all MCP tools.
 - Voice can use only MCP tools from servers with `"voice": true` (default `false`). Anything the
   microphone hears could otherwise trigger a side-effecting tool.
+- The control tools (`set_volume`, `get_volume`, `set_light`, `control_speaker`) are spoken
+  directly: their result is the reply, and the model is not asked to word it, which saves a model
+  call of about 0.4 to 0.8 s. If one fails, or a call to another tool is in the same round, the
+  model words the results as usual.
 - Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`, `set_light`,
   `control_speaker`) are available to both.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
@@ -404,8 +408,8 @@ The values below are starting points to try, not measured benchmarks. Defaults a
 
 | Knob | Current default | Starting value to try | Notes |
 |---|---|---|---|
-| `VAD_MIN_SILENCE_MS` | `1000` | `500`-`600` | Shorter silence ends the turn sooner; lower values can cut off slow speakers. |
-| Whisper model (`wyoming-faster-whisper`) | set when that service is started | `--model tiny-int8 --language en` | Move to `base-int8` only if accuracy is poor. |
+| `VAD_MIN_SILENCE_MS` | `1000` | `600` | Shorter silence ends the turn sooner, but `400` cut commands off mid-sentence in testing (the speech engine received 0.6 to 1.5 s clips). |
+| Whisper model (`wyoming-faster-whisper`) | set when that service is started | `--model tiny.en --compute-type int8 --language en` | Whisper always encodes a 30 s window, so on a Pi 5 it takes about 1.2 s even for one second of speech; no setting changes that. `tiny.en` is as fast as `tiny-int8` and more accurate. `base.en` takes about 2.6 s. A different engine, whose cost grows with the audio length, is the only way to go faster. |
 | Piper voice | set when that service is started | a medium or low quality voice | Low is faster to synthesize, at lower quality. |
 | Ollama Cloud model (`LLM_MODEL`) | none (required) | a small, fast model | It must support tool calling. List models with `https://ollama.com/api/tags`; capabilities vary by model. |
 | `LLM_SYSTEM_MESSAGE` | empty | keep it short | Voice replies already get a hint asking for short answers. |

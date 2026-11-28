@@ -230,3 +230,41 @@ func TestThinkingPhase_LogsLLMAndToolTimings(t *testing.T) {
 		t.Errorf("tool batch count = %v, want 1", got)
 	}
 }
+
+type directFakeTool struct {
+	fakeTool
+}
+
+func (*directFakeTool) Direct() bool { return true }
+
+func TestThinkingPhase_SpeaksADirectToolResultWithoutAskingTheModelAgain(t *testing.T) {
+	client := &fakeChatClient{replies: []chatReply{
+		{toolCalls: fakeToolCall},
+		{response: "the model's own wording"},
+	}}
+	tool := &directFakeTool{}
+
+	got := newThinkingPhaseWithTool(client, nil, tool).Run(context.Background(), "do it", "")
+
+	if got != "ok" {
+		t.Errorf("response = %q, want the tool result", got)
+	}
+
+	if len(client.contexts) != 1 || tool.runs != 1 {
+		t.Errorf("model called %d times, tool ran %d times, want 1 and 1", len(client.contexts), tool.runs)
+	}
+}
+
+func TestThinkingPhase_AsksTheModelWhenADirectToolFails(t *testing.T) {
+	client := &fakeChatClient{replies: []chatReply{
+		{toolCalls: fakeToolCall},
+		{response: "that did not work"},
+	}}
+	tool := &directFakeTool{fakeTool{err: errors.New("boom")}}
+
+	got := newThinkingPhaseWithTool(client, nil, tool).Run(context.Background(), "do it", "")
+
+	if got != "that did not work" || len(client.contexts) != 2 {
+		t.Errorf("response = %q after %d model calls, want the model's explanation after 2", got, len(client.contexts))
+	}
+}

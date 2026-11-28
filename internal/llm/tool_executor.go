@@ -87,6 +87,30 @@ func (e *ToolExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
 	}
 }
 
+// DirectReply returns the results joined into one reply when every call is to a DirectReplier tool
+// that succeeded with a non-empty result. The model is asked to word the results otherwise.
+func (e *ToolExecutor) DirectReply(calls []ToolCall, results []ToolResult) (string, bool) {
+	if len(calls) == 0 || len(results) != len(calls) {
+		return "", false
+	}
+
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	replies := make([]string, 0, len(calls))
+
+	for i, call := range calls {
+		direct, ok := e.tools[call.Name].(DirectReplier)
+		if !ok || !direct.Direct() || results[i].Error != nil || results[i].Result == "" {
+			return "", false
+		}
+
+		replies = append(replies, results[i].Result)
+	}
+
+	return strings.Join(replies, " "), true
+}
+
 // GetTools returns the tools sorted by name. A stable order keeps the request prefix identical
 // between calls so the model server can reuse its prompt cache.
 func (e *ToolExecutor) GetTools() []Tool {

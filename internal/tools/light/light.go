@@ -32,6 +32,11 @@ func NewTool(controller Controller) llm.Tool {
 	return &tool{controller: controller}
 }
 
+// Direct says the result is a sentence worth speaking as the reply.
+func (t *tool) Direct() bool {
+	return true
+}
+
 func (t *tool) Name() string {
 	return "set_light"
 }
@@ -101,18 +106,14 @@ func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
 		return "", errors.New("a light that is turned off has no colour or brightness")
 	}
 
-	var hex string
-
 	if hasColor {
-		rgb, parsed, err := parseColor(colorArg)
+		rgb, err := parseColor(colorArg)
 		if err != nil {
 			return "", err
 		}
 
-		settings.Color, hex = &rgb, parsed
+		settings.Color = &rgb
 	}
-
-	var percent int
 
 	if hasBrightness {
 		value, ok := brightnessArg.(float64)
@@ -121,26 +122,22 @@ func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
 		}
 
 		brightness := float32(value / maxPercent)
-		settings.Brightness, percent = &brightness, int(value)
+		settings.Brightness = &brightness
 	}
 
 	if err := t.controller.SetLight(phase, settings); err != nil {
 		return "", fmt.Errorf("setting light: %w", err)
 	}
 
-	name := string(phase) + " light"
+	name := strings.ToUpper(string(phase)[:1]) + string(phase)[1:] + " light"
 
 	switch {
 	case !settings.On:
-		return name + " turned off", nil
-	case hasColor && hasBrightness:
-		return fmt.Sprintf("%s set to %s at %d%% brightness", name, hex, percent), nil
-	case hasColor:
-		return fmt.Sprintf("%s set to %s", name, hex), nil
-	case hasBrightness:
-		return fmt.Sprintf("%s set to %d%% brightness", name, percent), nil
+		return name + " turned off.", nil
+	case hasColor || hasBrightness:
+		return name + " set.", nil
 	default:
-		return name + " turned on", nil
+		return name + " turned on.", nil
 	}
 }
 
@@ -161,17 +158,15 @@ func parsePhase(value any) (controller.LightPhase, error) {
 	return "", fmt.Errorf("phase must be one of %v", controller.LightPhases())
 }
 
-// parseColor reads #RRGGBB, with or without the hash, and returns the colour and its normalised text.
-func parseColor(value any) (controller.RGB, string, error) {
+// parseColor reads #RRGGBB, with or without the hash.
+func parseColor(value any) (controller.RGB, error) {
 	text, ok := value.(string)
 	text = strings.TrimPrefix(text, "#")
 
 	number, err := strconv.ParseUint(text, 16, 32)
 	if !ok || len(text) != hexColorSize || err != nil {
-		return controller.RGB{}, "", errors.New("color must be a hex code like #FF8800")
+		return controller.RGB{}, errors.New("color must be a hex code like #FF8800")
 	}
 
-	rgb := controller.RGB{R: int(number >> 16 & 0xFF), G: int(number >> 8 & 0xFF), B: int(number & 0xFF)}
-
-	return rgb, fmt.Sprintf("#%02X%02X%02X", rgb.R, rgb.G, rgb.B), nil
+	return controller.RGB{R: int(number >> 16 & 0xFF), G: int(number >> 8 & 0xFF), B: int(number & 0xFF)}, nil
 }

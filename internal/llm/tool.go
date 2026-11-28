@@ -9,6 +9,13 @@ type Tool interface {
 	Execute(ctx context.Context, args map[string]any) (string, error)
 }
 
+// DirectReplier is implemented by a tool whose result is already a sentence worth speaking as the
+// reply. When every call of a round is to such tools and none failed, the model is not asked to
+// put the result into words, which saves a round trip.
+type DirectReplier interface {
+	Direct() bool
+}
+
 type ToolCall struct {
 	ID        string
 	Name      string

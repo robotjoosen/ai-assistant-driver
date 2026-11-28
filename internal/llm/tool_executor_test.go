@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -90,5 +91,56 @@ func TestToolExecutor_ExecuteAllRunsConcurrentlyAndKeepsOrder(t *testing.T) {
 
 	if results[2].CallID != "3" || results[2].Error == nil {
 		t.Errorf("expected an error for the missing tool, got %+v", results[2])
+	}
+}
+
+type directTool struct {
+	fakeTool
+}
+
+func (directTool) Direct() bool { return true }
+
+func TestToolExecutor_DirectReply(t *testing.T) {
+	ok := func(result string) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return result, nil }
+	}
+
+	executor := NewToolExecutor()
+	executor.Register(
+		directTool{fakeTool{name: "volume", execute: ok("Volume set.")}},
+		directTool{fakeTool{name: "light", execute: ok("Light set.")}},
+		fakeTool{name: "weather", execute: ok("Sunny.")},
+	)
+
+	call := func(name string) ToolCall { return ToolCall{ID: name, Name: name} }
+	result := func(text string, err error) ToolResult { return ToolResult{Result: text, Error: err} }
+
+	tests := []struct {
+		name    string
+		calls   []ToolCall
+		results []ToolResult
+		want    string
+		wantOK  bool
+	}{
+		{"one_direct_tool", []ToolCall{call("volume")}, []ToolResult{result("Volume set.", nil)}, "Volume set.", true},
+		{"two_direct_tools_are_joined", []ToolCall{call("volume"), call("light")},
+			[]ToolResult{result("Volume set.", nil), result("Light set.", nil)}, "Volume set. Light set.", true},
+		{"a_tool_that_is_not_direct", []ToolCall{call("weather")}, []ToolResult{result("Sunny.", nil)}, "", false},
+		{"direct_mixed_with_other", []ToolCall{call("volume"), call("weather")},
+			[]ToolResult{result("Volume set.", nil), result("Sunny.", nil)}, "", false},
+		{"a_failed_tool", []ToolCall{call("volume")}, []ToolResult{result("", errors.New("boom"))}, "", false},
+		{"an_empty_result", []ToolCall{call("volume")}, []ToolResult{result("", nil)}, "", false},
+		{"an_unknown_tool", []ToolCall{call("missing")}, []ToolResult{result("x", nil)}, "", false},
+		{"results_missing", []ToolCall{call("volume")}, nil, "", false},
+		{"no_calls", nil, nil, "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := executor.DirectReply(tt.calls, tt.results)
+			if ok != tt.wantOK || got != tt.want {
+				t.Errorf("DirectReply() = %q, %v, want %q, %v", got, ok, tt.want, tt.wantOK)
+			}
+		})
 	}
 }

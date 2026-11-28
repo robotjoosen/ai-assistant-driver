@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type fakeController struct {
@@ -35,23 +36,23 @@ func TestTool_Execute(t *testing.T) {
 		{
 			name:       "colour_and_brightness",
 			args:       map[string]any{"color": "#FF8800", "brightness": float64(50)},
-			wantResult: "idle light set to #FF8800 at 50% brightness",
+			wantResult: "Idle light set.",
 			wantOn:     true, wantBright: f32(0.5), wantColor: &controller.RGB{R: 255, G: 136, B: 0},
 		},
 		{
 			name:       "colour_only_without_hash",
 			args:       map[string]any{"color": "00ff00"},
-			wantResult: "idle light set to #00FF00",
+			wantResult: "Idle light set.",
 			wantOn:     true, wantColor: &controller.RGB{G: 255},
 		},
 		{
 			name:       "brightness_only",
 			args:       map[string]any{"brightness": float64(10)},
-			wantResult: "idle light set to 10% brightness",
+			wantResult: "Idle light set.",
 			wantOn:     true, wantBright: f32(0.1),
 		},
-		{name: "turn_on", args: map[string]any{"on": true}, wantResult: "idle light turned on", wantOn: true},
-		{name: "turn_off", args: map[string]any{"on": false}, wantResult: "idle light turned off"},
+		{name: "turn_on", args: map[string]any{"on": true}, wantResult: "Idle light turned on.", wantOn: true},
+		{name: "turn_off", args: map[string]any{"on": false}, wantResult: "Idle light turned off."},
 		{name: "off_with_colour", args: map[string]any{"on": false, "color": "#FF0000"}, wantErr: true},
 		{name: "no_arguments", args: map[string]any{}, wantErr: true},
 		{name: "colour_name", args: map[string]any{"color": "orange"}, wantErr: true},
@@ -185,9 +186,16 @@ func TestTool_PhaseSelectsTheLight(t *testing.T) {
 				t.Errorf("phase = %q, want %q", fake.phase, tt.wantPhase)
 			}
 
-			if !strings.HasPrefix(result, string(tt.wantPhase)+" light ") {
+			if !strings.HasPrefix(strings.ToLower(result), string(tt.wantPhase)+" light ") {
 				t.Errorf("result = %q, want it to name the %s light", result, tt.wantPhase)
 			}
 		})
+	}
+}
+
+func TestTool_IsSpokenDirectly(t *testing.T) {
+	direct, ok := NewTool(&fakeController{}).(llm.DirectReplier)
+	if !ok || !direct.Direct() {
+		t.Error("the result should be spoken directly")
 	}
 }

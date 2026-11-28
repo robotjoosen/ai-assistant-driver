@@ -35,6 +35,11 @@ func NewTools(controller Controller) []llm.Tool {
 	return []llm.Tool{&setTool{controller: controller}, &getTool{controller: controller}}
 }
 
+// Direct says the result is a sentence worth speaking as the reply.
+func (t *getTool) Direct() bool {
+	return true
+}
+
 func (t *getTool) Name() string {
 	return "get_volume"
 }
@@ -58,7 +63,12 @@ func (t *getTool) Execute(_ context.Context, _ map[string]any) (string, error) {
 		state = "muted"
 	}
 
-	return fmt.Sprintf("volume is %d%%, %s", int(math.Round(float64(level)*maxLevel)), state), nil
+	return fmt.Sprintf("Volume is %d percent, %s.", int(math.Round(float64(level)*maxLevel)), state), nil
+}
+
+// Direct says the result is a sentence worth speaking as the reply.
+func (t *setTool) Direct() bool {
+	return true
 }
 
 func (t *setTool) Name() string {
@@ -111,7 +121,7 @@ func (t *setTool) setLevel(value any) (string, error) {
 		return "", fmt.Errorf("setting volume: %w", err)
 	}
 
-	return fmt.Sprintf("volume set to %d%%", int(percent)), nil
+	return fmt.Sprintf("Volume set to %d percent.", int(percent)), nil
 }
 
 func (t *setTool) nudge(value any) (string, error) {
@@ -134,5 +144,5 @@ func (t *setTool) nudge(value any) (string, error) {
 		return "", fmt.Errorf("changing volume: %w", err)
 	}
 
-	return "volume turned " + direction, nil
+	return "Volume turned " + direction + ".", nil
 }

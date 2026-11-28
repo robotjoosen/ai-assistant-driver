@@ -25,6 +25,11 @@ func NewTool(controller Controller) llm.Tool {
 	return &tool{controller: controller}
 }
 
+// Direct says the result is a sentence worth speaking as the reply.
+func (t *tool) Direct() bool {
+	return true
+}
+
 func (t *tool) Name() string {
 	return "control_speaker"
 }
@@ -54,9 +59,9 @@ func (t *tool) Parameters() map[string]any {
 }
 
 var results = map[controller.SpeakerAction]string{
-	controller.SpeakerStop:   "speaker stopped",
-	controller.SpeakerMute:   "speaker muted",
-	controller.SpeakerUnmute: "speaker unmuted",
+	controller.SpeakerStop:   "Speaker stopped.",
+	controller.SpeakerMute:   "Speaker muted.",
+	controller.SpeakerUnmute: "Speaker unmuted.",
 }
 
 func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
