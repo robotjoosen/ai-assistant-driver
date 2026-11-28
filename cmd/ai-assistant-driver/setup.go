@@ -80,6 +80,8 @@ func newLLMClient(cfg *config.Config) (llm.Client, error) {
 		APIKey:        cfg.LLM.APIKey,
 		Model:         cfg.LLM.Model,
 		SystemMessage: cfg.LLM.SystemMessage,
+		Think:         cfg.LLM.Think,
+		KeepAlive:     cfg.LLM.KeepAlive,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating LLM client: %w", err)

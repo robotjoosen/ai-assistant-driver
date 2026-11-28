@@ -11,9 +11,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type Client struct {
+	// mu serializes the public methods: they read and write token, and the agent
+	// may run two tool calls at once.
+	mu       sync.Mutex
 	baseURL  string
 	username string
 	password string
@@ -257,6 +261,9 @@ func parseARP(r io.Reader) []Device {
 }
 
 func (c *Client) GetConnectedClients() ([]Device, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	if c.token == "" {
 		if err := c.login(); err != nil {
 			slog.Warn("LuCi login failed, falling back to ARP", "error", err)
@@ -268,6 +275,9 @@ func (c *Client) GetConnectedClients() ([]Device, error) {
 }
 
 func (c *Client) GetNetworkStatus() (*NetworkStatus, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	if c.token == "" {
 		if err := c.login(); err != nil {
 			slog.Warn("LuCi login failed, falling back to local methods", "error", err)

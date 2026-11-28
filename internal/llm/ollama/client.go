@@ -19,6 +19,11 @@ type Config struct {
 	APIKey        string
 	Model         string
 	SystemMessage string
+	// Think turns a reasoning model's thinking on or off. Nil leaves it to the model.
+	Think *bool
+	// KeepAlive is how long the server keeps the model loaded after a request.
+	// Zero leaves it to the server's default.
+	KeepAlive time.Duration
 }
 
 // maxResponseBytes bounds how much of a response body is read.
@@ -29,6 +34,8 @@ type OllamaClient struct {
 	chatURL       string
 	model         string
 	systemMessage string
+	think         *api.ThinkValue
+	keepAlive     *api.Duration
 }
 
 // bearerTransport adds the API key as a bearer token to requests for the
@@ -79,12 +86,22 @@ func newClient(cfg Config, next http.RoundTripper) (llm.Client, error) {
 		}
 	}
 
-	return &OllamaClient{
+	client := &OllamaClient{
 		httpClient:    httpClient,
 		chatURL:       baseURL.JoinPath("api", "chat").String(),
 		model:         cfg.Model,
 		systemMessage: cfg.SystemMessage,
-	}, nil
+	}
+
+	if cfg.Think != nil {
+		client.think = &api.ThinkValue{Value: *cfg.Think}
+	}
+
+	if cfg.KeepAlive > 0 {
+		client.keepAlive = &api.Duration{Duration: cfg.KeepAlive}
+	}
+
+	return client, nil
 }
 
 func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationContext string, tools []llm.Tool) (string, []llm.ToolCall, error) {
@@ -116,6 +133,9 @@ func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationCont
 		Messages: messages,
 		Stream:   func(b bool) *bool { return &b }(false),
 		Tools:    ollamaTools,
+		Think:    c.think,
+
+		KeepAlive: c.keepAlive,
 	}
 
 	resp, err := c.doChat(ctx, req)

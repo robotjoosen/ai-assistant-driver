@@ -291,6 +291,8 @@ and `LLM_MODEL` are required.
 | `LLM_API_KEY` | empty | API key sent to the LLM endpoint (needed for Ollama Cloud). |
 | `LLM_HOST` / `LLM_PORT` | `localhost` / `11434` | Used only when `LLM_URL` is empty. |
 | `LLM_MODEL` | none (required) | Model name. |
+| `LLM_THINK` | unset | `false` turns off a reasoning model's thinking phase (faster, applies to all channels); `true` turns it on. Unset leaves it to the model. Setting it on a model without thinking support can make Ollama return an error. |
+| `LLM_KEEP_ALIVE` | unset | How long Ollama keeps the model loaded after a request, e.g. `30m`. Unset uses the server default. |
 | `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. |
 | `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the reply before ending the voice session anyway. |
 | `SPEAK_QUEUE_TIMEOUT` | `30s` | How long a chat reply waits to be spoken while the device is busy before it is dropped. |

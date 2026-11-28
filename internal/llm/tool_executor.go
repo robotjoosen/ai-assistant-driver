@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -34,10 +36,20 @@ func (e *ToolExecutor) ExecuteAll(ctx context.Context, calls []ToolCall) []ToolR
 
 	results := make([]ToolResult, len(calls))
 
+	// The calls of one model turn are independent, so the batch takes as long as
+	// its slowest tool. Each goroutine writes only its own slot.
+	var wg sync.WaitGroup
 	for i, call := range calls {
-		result := e.Execute(ctx, call)
-		results[i] = result
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			results[i] = e.Execute(ctx, call)
+		}()
 	}
+
+	wg.Wait()
 
 	return results
 }
@@ -77,6 +89,8 @@ func (e *ToolExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
 	}
 }
 
+// GetTools returns the tools sorted by name. A stable order keeps the request prefix
+// identical between calls so the model server can reuse its prompt cache.
 func (e *ToolExecutor) GetTools() []Tool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -85,5 +99,8 @@ func (e *ToolExecutor) GetTools() []Tool {
 	for _, tool := range e.tools {
 		tools = append(tools, tool)
 	}
+
+	slices.SortFunc(tools, func(a, b Tool) int { return strings.Compare(a.Name(), b.Name()) })
+
 	return tools
 }

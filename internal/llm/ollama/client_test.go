@@ -2,11 +2,14 @@ package ollama
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
@@ -267,3 +270,54 @@ func TestChat_EmptyResponseIsError(t *testing.T) {
 		t.Fatal("expected an error for an empty response")
 	}
 }
+
+func TestClient_SendsThinkAndKeepAliveOnlyWhenSet(t *testing.T) {
+	tests := []struct {
+		name          string
+		cfg           Config
+		wantThink     string
+		wantKeepAlive string
+	}{
+		{"unset", Config{Model: "m"}, "", ""},
+		{"think_off", Config{Model: "m", Think: boolPtr(false)}, "false", ""},
+		{"think_on_keep_alive", Config{Model: "m", Think: boolPtr(true), KeepAlive: 30 * time.Minute}, "true", "30m0s"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]any
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decoding request: %v", err)
+				}
+
+				if _, err := w.Write([]byte(chatReply)); err != nil {
+					t.Errorf("writing reply: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			tt.cfg.URL = server.URL
+
+			client, err := NewClient(tt.cfg)
+			if err != nil {
+				t.Fatalf("NewClient() error = %v", err)
+			}
+
+			if _, _, err := client.Chat(context.Background(), "hello", "", nil); err != nil {
+				t.Fatalf("Chat() error = %v", err)
+			}
+
+			if got := fmt.Sprint(body["think"]); (tt.wantThink == "") != (body["think"] == nil) || (tt.wantThink != "" && got != tt.wantThink) {
+				t.Errorf("think = %v, want %q", body["think"], tt.wantThink)
+			}
+
+			if got := fmt.Sprint(body["keep_alive"]); (tt.wantKeepAlive == "") != (body["keep_alive"] == nil) || (tt.wantKeepAlive != "" && got != tt.wantKeepAlive) {
+				t.Errorf("keep_alive = %v, want %q", body["keep_alive"], tt.wantKeepAlive)
+			}
+		})
+	}
+}
+
+func boolPtr(b bool) *bool { return &b }

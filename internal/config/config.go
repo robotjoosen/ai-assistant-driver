@@ -79,6 +79,11 @@ type LLMConfig struct {
 	Port          int    `env:"LLM_PORT"`
 	Model         string `env:"LLM_MODEL"`
 	SystemMessage string `env:"LLM_SYSTEM_MESSAGE"`
+	// Think turns a reasoning model's thinking on or off; unset leaves it to the model.
+	// Off is much faster for voice.
+	Think *bool `env:"LLM_THINK"`
+	// KeepAlive is how long the server keeps the model loaded; zero uses its default.
+	KeepAlive time.Duration `env:"LLM_KEEP_ALIVE"`
 }
 
 type OpenWrtConfig struct {
