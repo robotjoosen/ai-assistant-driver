@@ -36,11 +36,16 @@ func (f *fakeWAVServer) ServeWAV(filePath string) (string, func(), error) {
 type fakeTranscriber struct {
 	text    string
 	silence bool
+	recvErr error
 }
 
 func (f *fakeTranscriber) SendAudio([]byte) error { return nil }
 func (f *fakeTranscriber) SendAudioStop() error   { return nil }
 func (f *fakeTranscriber) Recv() (*stt.Transcript, error) {
+	if f.recvErr != nil {
+		return nil, f.recvErr
+	}
+
 	return &stt.Transcript{Text: f.text, IsFinal: true}, nil
 }
 func (f *fakeTranscriber) Close() error          { return nil }

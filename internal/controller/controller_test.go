@@ -120,7 +120,7 @@ func TestController_TranscriptGoesToInbox(t *testing.T) {
 
 func TestController_EmptyTranscriptDoesNotUseInbox(t *testing.T) {
 	inbox := &fakeInbox{}
-	c, _ := listeningController(t, "", inbox)
+	c, commands := listeningController(t, "", inbox)
 
 	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
 
@@ -129,6 +129,31 @@ func TestController_EmptyTranscriptDoesNotUseInbox(t *testing.T) {
 	}
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	// The device waits for the run to end after STT-end; without it, it stays stuck.
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted for an empty transcript")
+	}
+}
+
+func TestController_TranscriptionErrorEndsVoiceSession(t *testing.T) {
+	commands := make(chan esphome.Command, 16)
+	c := New(Config{
+		STT:            &fakeTranscriber{silence: true, recvErr: errors.New("stt down")},
+		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
+		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
+		Inbox:          &fakeInbox{},
+		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+	}, nil, nil, nil, commands, nil)
+	c.phase = PhaseListening
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted after a transcription error")
 	}
 }
 

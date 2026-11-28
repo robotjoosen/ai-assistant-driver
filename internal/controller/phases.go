@@ -115,12 +115,13 @@ func (c *Controller) handleListeningEnd() {
 	if err != nil {
 		slog.Error("error receiving transcript", "error", err)
 		transcriber.Close()
-		c.phase = PhaseIdle
 		c.sendError(ErrorEvent{
 			Phase:       PhaseListening,
 			Message:     err.Error(),
 			Recoverable: true,
 		})
+		c.reset()
+		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 		return
 	}
 
@@ -141,8 +142,9 @@ func (c *Controller) handleListeningEnd() {
 	}
 
 	if c.transcript == "" {
-		slog.Info("no transcript received, staying idle")
-		c.phase = PhaseIdle
+		slog.Info("no transcript received, ending the voice session")
+		c.reset()
+		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 		return
 	}
 
