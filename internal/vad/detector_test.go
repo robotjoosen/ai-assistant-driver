@@ -74,24 +74,24 @@ func TestDetector_LearningPhase(t *testing.T) {
 func TestDetector_Reset(t *testing.T) {
 	d := NewDetector(WithThresholdRatio(2.5))
 	d.wasSpeaking = true
-	d.silentFrames = 100
+	d.silentMs = 100
 	d.speechEnded = true
 	d.framesProcessed = 50
 	d.speechRun = 2
-	d.waitFrames = 10
-	d.speechFrames = 20
+	d.waitMs = 10
+	d.speechMs = 20
 
 	d.Reset()
 
-	if d.speechRun != 0 || d.waitFrames != 0 || d.speechFrames != 0 {
-		t.Errorf("Reset() left speech state: run=%d wait=%d speech=%d", d.speechRun, d.waitFrames, d.speechFrames)
+	if d.speechRun != 0 || d.waitMs != 0 || d.speechMs != 0 {
+		t.Errorf("Reset() left speech state: run=%d wait=%v speech=%v", d.speechRun, d.waitMs, d.speechMs)
 	}
 
 	if d.wasSpeaking != false {
 		t.Errorf("Reset() wasSpeaking = %v, want false", d.wasSpeaking)
 	}
-	if d.silentFrames != 0 {
-		t.Errorf("Reset() silentFrames = %v, want 0", d.silentFrames)
+	if d.silentMs != 0 {
+		t.Errorf("Reset() silentMs = %v, want 0", d.silentMs)
 	}
 	if d.speechEnded != false {
 		t.Errorf("Reset() speechEnded = %v, want false", d.speechEnded)
@@ -228,8 +228,8 @@ func TestDetector_SingleLoudFrameIsNotSpeech(t *testing.T) {
 func TestDetector_NoSpeechTimeoutEndsListening(t *testing.T) {
 	d := newLearnedDetector(t, WithMaxWaitMs(1000))
 
-	if got := feed(d, 0, 100); got != 31 {
-		t.Fatalf("no-speech timeout fired at frame %d, want 31", got)
+	if got := feed(d, 0, 100); got != 32 {
+		t.Fatalf("no-speech timeout fired at frame %d, want 32 (the first frame to reach 1000 ms)", got)
 	}
 }
 
@@ -279,4 +279,104 @@ func generateSineWave(frequency int, sampleRate int, numSamples int, amplitude i
 		audio[2*i+1] = byte((sample >> 8) & 0xFF)
 	}
 	return audio
+}
+
+func TestDetector_ReportsWhyItEnded(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(d *Detector)
+		opts []Option
+		want string
+	}{
+		{"silence_after_speech", func(d *Detector) { feed(d, 1000, 5); feed(d, 0, 10) }, nil, "silence"},
+		{"no_speech_heard", func(d *Detector) { feed(d, 0, 100) }, []Option{WithMaxWaitMs(1000)}, "no_speech"},
+		{"utterance_too_long", func(d *Detector) { feed(d, 1000, 100) }, []Option{WithMaxSpeechMs(640)}, "max_speech"},
+		{"still_listening", func(d *Detector) { feed(d, 1000, 3) }, nil, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newLearnedDetector(t, tt.opts...)
+			tt.run(d)
+
+			if got := d.EndReason(); got != tt.want {
+				t.Errorf("EndReason() = %q, want %q", got, tt.want)
+			}
+
+			d.Reset()
+
+			if got := d.EndReason(); got != "" {
+				t.Errorf("EndReason() after Reset = %q, want empty", got)
+			}
+		})
+	}
+}
+
+// The device sends 600-byte chunks (18.75 ms), not 32 ms ones, so the limits have to follow the
+// audio and not the number of frames.
+func TestDetector_TimesFollowTheAudioNotTheFrameCount(t *testing.T) {
+	const samples = 300
+
+	frame := func(amplitude int16) []byte {
+		data := make([]byte, samples*2)
+		for i := range samples {
+			data[2*i] = byte(uint16(amplitude))
+			data[2*i+1] = byte(uint16(amplitude) >> 8)
+		}
+
+		return data
+	}
+
+	feedSized := func(d *Detector, amplitude int16, frames int) int {
+		for i := 1; i <= frames; i++ {
+			if _, ended := d.ProcessAudio(frame(amplitude)); ended {
+				return i
+			}
+		}
+
+		return 0
+	}
+
+	t.Run("silence_window", func(t *testing.T) {
+		d := NewDetector(WithLearningFrames(4), WithMinSilenceMs(600))
+		feedSized(d, 0, 4)
+
+		if got := feedSized(d, 1000, 20); got != 0 {
+			t.Fatalf("ended during speech at frame %d", got)
+		}
+
+		if got := feedSized(d, 0, 100); got != 32 {
+			t.Errorf("silence ended the turn at frame %d, want 32 (600 ms of 18.75 ms frames)", got)
+		}
+	})
+
+	t.Run("wait_for_speech", func(t *testing.T) {
+		d := NewDetector(WithLearningFrames(4), WithMaxWaitMs(1000))
+		feedSized(d, 0, 4)
+
+		if got := feedSized(d, 0, 200); got != 54 {
+			t.Errorf("no-speech timeout fired at frame %d, want 54 (1000 ms of 18.75 ms frames)", got)
+		}
+	})
+}
+
+// A loud start, such as the tail of the previous reply, must not set the noise floor for the whole
+// turn: that hid the speech and the turn only ended on the no-speech timeout.
+func TestDetector_RecoversFromALoudStart(t *testing.T) {
+	d := NewDetector(WithLearningFrames(4), WithMinSilenceMs(128))
+
+	feed(d, 4000, 4)
+	feed(d, 10, 20)
+
+	if got := feed(d, 1000, 5); got != 0 {
+		t.Fatalf("ended during speech at frame %d", got)
+	}
+
+	if got := feed(d, 0, 10); got != 4 {
+		t.Errorf("speech after a loud start was not heard: ended at frame %d, want 4", got)
+	}
+
+	if d.EndReason() != "silence" {
+		t.Errorf("EndReason() = %q, want silence", d.EndReason())
+	}
 }

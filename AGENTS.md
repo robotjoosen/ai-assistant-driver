@@ -401,6 +401,10 @@ All timing lines are `Info` level and carry ids, channel names, counts and milli
   whether it returned text.
 - `tool batch`: one line per tool run. `round` matches the `llm call` that requested it, `count`
   is the number of tools run.
+- `vad ended`: one line per voice turn when the voice detector ends it. `reason` is `silence` (a
+  pause of `VAD_MIN_SILENCE_MS`), `max_speech` (20 s) or `no_speech` (8 s without hearing speech),
+  next to `audio_ms`, `speech_ms`, `silent_ms`, `noise_floor` and `threshold`. A `no_speech` turn
+  with `speech_ms=0` that still has a transcript means the noise floor was too high to hear it.
 
 ### Knobs to try
 
@@ -408,7 +412,7 @@ The values below are starting points to try, not measured benchmarks. Defaults a
 
 | Knob | Current default | Starting value to try | Notes |
 |---|---|---|---|
-| `VAD_MIN_SILENCE_MS` | `1000` | `600` | Shorter silence ends the turn sooner, but `400` cut commands off mid-sentence in testing (the speech engine received 0.6 to 1.5 s clips). |
+| `VAD_MIN_SILENCE_MS` | `1000` | `600` | A pause this long ends the turn, measured in real audio time (the device sends 18.75 ms chunks, not 32 ms ones). Shorter ends the turn sooner but cuts off slow speakers. Try `500` if `600` feels slow. |
 | Whisper model (`wyoming-faster-whisper`) | set when that service is started | `--model tiny.en --compute-type int8 --language en` | Whisper always encodes a 30 s window, so on a Pi 5 it takes about 1.2 s even for one second of speech; no setting changes that. `tiny.en` is as fast as `tiny-int8` and more accurate. `base.en` takes about 2.6 s. A different engine, whose cost grows with the audio length, is the only way to go faster. |
 | Piper voice | set when that service is started | a medium or low quality voice | Low is faster to synthesize, at lower quality. |
 | Ollama Cloud model (`LLM_MODEL`) | none (required) | a small, fast model | It must support tool calling. List models with `https://ollama.com/api/tags`; capabilities vary by model. |
