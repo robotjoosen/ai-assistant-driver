@@ -12,21 +12,19 @@ import (
 	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
-	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
 
 type Server struct {
-	httpServer     *http.Server
-	listener       net.Listener
-	host           string
-	port           int
-	files          map[string]string
-	mu             sync.RWMutex
-	started        bool
-	boundIP        string
-	apiKey         string
-	controller     *controller.Controller
-	ttsSynthesizer tts.Synthesizer
+	httpServer *http.Server
+	listener   net.Listener
+	host       string
+	port       int
+	files      map[string]string
+	mu         sync.RWMutex
+	started    bool
+	boundIP    string
+	apiKey     string
+	controller *controller.Controller
 }
 
 func NewServer(host string, port int) *Server {
@@ -113,10 +111,6 @@ func detectOutboundIP() string {
 
 func (s *Server) SetController(ctrl *controller.Controller) {
 	s.controller = ctrl
-}
-
-func (s *Server) SetTTSSynthesizer(synth tts.Synthesizer) {
-	s.ttsSynthesizer = synth
 }
 
 func (s *Server) SetAPIKey(key string) {

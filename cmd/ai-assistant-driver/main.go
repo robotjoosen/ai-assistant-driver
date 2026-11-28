@@ -103,7 +103,7 @@ func main() {
 		return
 	}
 
-	httpServer := newHTTPServer(cfg, ttsSynthesizer)
+	httpServer := newHTTPServer(cfg)
 
 	inbox := agent.NewChannelInbox(inboxSize)
 

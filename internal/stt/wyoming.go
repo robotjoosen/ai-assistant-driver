@@ -149,7 +149,7 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 
 	slog.Debug("waiting for transcript from STT...")
 
-	event, payload, err := t.client.ReadEventWithTimeout(60 * time.Second)
+	event, _, err := t.client.ReadEventWithTimeout(60 * time.Second)
 	if err != nil {
 		t.mu.Lock()
 		t.client = nil
@@ -165,8 +165,6 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse transcript data: %w", err)
 		}
-
-		_ = payload
 
 		return &Transcript{
 			Text:    transcriptData.Text,

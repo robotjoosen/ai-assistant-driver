@@ -106,9 +106,8 @@ func redactedURL(raw string) string {
 // newHTTPServer builds the HTTP server without starting it. The controller is
 // attached with SetController afterwards because it needs the server as its
 // WAV server first.
-func newHTTPServer(cfg *config.Config, ttsSynthesizer tts.Synthesizer) *http.Server {
+func newHTTPServer(cfg *config.Config) *http.Server {
 	server := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
-	server.SetTTSSynthesizer(ttsSynthesizer)
 	server.SetAPIKey(cfg.API.APIKey)
 
 	return server

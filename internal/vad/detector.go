@@ -8,8 +8,6 @@ type Detector struct {
 	threshold        float64
 	thresholdRatio   float64
 	minSilenceFrames int
-	sampleRate       int
-	bitsPerSample    int
 
 	noiseFloor      float64
 	learningFrames  int
@@ -32,12 +30,6 @@ const frameDurationMs = 32
 
 type Option func(*Detector)
 
-func WithThreshold(threshold float64) Option {
-	return func(d *Detector) {
-		d.threshold = threshold
-	}
-}
-
 func WithThresholdRatio(ratio float64) Option {
 	return func(d *Detector) {
 		d.thresholdRatio = ratio
@@ -46,8 +38,7 @@ func WithThresholdRatio(ratio float64) Option {
 
 func WithMinSilenceMs(ms int) Option {
 	return func(d *Detector) {
-		chunkDurationMs := 32
-		d.minSilenceFrames = ms / chunkDurationMs
+		d.minSilenceFrames = ms / frameDurationMs
 		if d.minSilenceFrames < 1 {
 			d.minSilenceFrames = 1
 		}
@@ -85,21 +76,13 @@ func NewDetector(options ...Option) *Detector {
 	d := &Detector{
 		threshold:        0,
 		thresholdRatio:   2.5,
-		minSilenceFrames: 31,
+		minSilenceFrames: 1000 / frameDurationMs,
 		learningFrames:   16,
 		minSpeechFrames:  3,
 		maxWaitFrames:    8000 / frameDurationMs,
 		maxSpeechFrames:  20000 / frameDurationMs,
-		sampleRate:       16000,
-		bitsPerSample:    16,
 		noiseFloor:       0,
 		isLearning:       true,
-	}
-
-	chunkDurationMs := 32
-	d.minSilenceFrames = 1000 / chunkDurationMs
-	if d.minSilenceFrames < 1 {
-		d.minSilenceFrames = 1
 	}
 
 	for _, opt := range options {

@@ -30,7 +30,3 @@ func RegisterTool(t Tool) {
 func GetTools() []Tool {
 	return globalTools
 }
-
-func ClearTools() {
-	globalTools = nil
-}
