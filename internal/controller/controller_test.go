@@ -632,3 +632,60 @@ func TestController_NoVoiceTimingWithoutSpokenReply(t *testing.T) {
 		})
 	}
 }
+
+// The device asks to stop (IO0 pressed while it listens) and then waits for the run to end,
+// so the controller must end the session and close the speech-to-text connection.
+func TestController_StopRequestWhileListeningEndsSession(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+
+	transcriber, ok := c.config.STT.(*fakeTranscriber)
+	if !ok {
+		t.Fatal("STT is not a fakeTranscriber")
+	}
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseStopped})
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("the device asked to stop but was not told the run ended")
+	}
+
+	if transcriber.closed != 1 {
+		t.Errorf("transcriber closed %d times, want 1", transcriber.closed)
+	}
+
+	if len(inbox.messages) != 0 {
+		t.Error("a stopped listen must not reach the agent")
+	}
+}
+
+func TestController_StopRequestWhileThinkingKeepsPendingReply(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseStopped})
+
+	if c.phase != PhaseThinking {
+		t.Fatalf("phase after stop request = %v, want %v", c.phase, PhaseThinking)
+	}
+
+	if hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("the run must not end while a reply is pending")
+	}
+}
+
+func TestController_StopRequestWhileIdleSendsNothing(t *testing.T) {
+	c, commands := listeningController(t, "hello", &fakeInbox{})
+	c.phase = PhaseIdle
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseStopped})
+
+	if got := drainCommands(commands); len(got) != 0 {
+		t.Errorf("unexpected commands: %+v", got)
+	}
+}

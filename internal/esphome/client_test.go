@@ -16,6 +16,7 @@ func TestVoiceAssistantPhase_String(t *testing.T) {
 		{VoiceAssistantPhaseError, "error"},
 		{VoiceAssistantPhaseMuted, "muted"},
 		{VoiceAssistantPhaseNotReady, "not_ready"},
+		{VoiceAssistantPhaseStopped, "stopped"},
 		{VoiceAssistantPhase(99), "unknown"},
 	}
 

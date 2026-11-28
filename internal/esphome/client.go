@@ -40,6 +40,9 @@ const (
 	VoiceAssistantPhaseError
 	VoiceAssistantPhaseMuted
 	VoiceAssistantPhaseNotReady
+	// VoiceAssistantPhaseStopped is the device asking to stop the run (the owner pressed
+	// the button, or the device gave up). The device then waits for the run to end.
+	VoiceAssistantPhaseStopped
 )
 
 func (p VoiceAssistantPhase) String() string {
@@ -58,6 +61,8 @@ func (p VoiceAssistantPhase) String() string {
 		return "muted"
 	case VoiceAssistantPhaseNotReady:
 		return "not_ready"
+	case VoiceAssistantPhaseStopped:
+		return "stopped"
 	default:
 		return "unknown"
 	}
@@ -414,7 +419,7 @@ func (c *Client) handleVoiceAssistantRequest(req *api.VoiceAssistantRequest) {
 		slog.Info("voice assistant stopped")
 
 		select {
-		case c.eventChannel <- VoiceAssistantEvent{Phase: VoiceAssistantPhaseIdle}:
+		case c.eventChannel <- VoiceAssistantEvent{Phase: VoiceAssistantPhaseStopped}:
 		default:
 			slog.Warn("event channel full, dropping stop event")
 		}

@@ -33,6 +33,29 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 		c.handleIdleOrError()
 	case esphome.VoiceAssistantPhaseError:
 		c.handleIdleOrError()
+	case esphome.VoiceAssistantPhaseStopped:
+		c.handleStopRequest()
+	}
+}
+
+// handleStopRequest handles the device asking to stop the run. The device then waits for the
+// run to end, so a listening session is closed and ended explicitly; without that the device
+// stays stuck until it is rebooted. A reply in flight is still spoken, as for an idle event.
+func (c *Controller) handleStopRequest() {
+	switch c.phase {
+	case PhaseListening:
+		slog.Info("device asked to stop while listening, ending the voice session")
+
+		if err := c.config.STT.Close(); err != nil {
+			slog.Error("failed to close STT connection", "error", err)
+		}
+
+		c.reset()
+		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+	case PhaseThinking:
+		slog.Debug("ignoring stop request while a reply is pending")
+	default:
+		c.handleIdleOrError()
 	}
 }
 
