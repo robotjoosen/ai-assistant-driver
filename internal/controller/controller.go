@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -50,6 +51,8 @@ var (
 	ErrInvalidPhase     = fmt.Errorf("invalid phase for operation")
 	ErrControllerNotSet = fmt.Errorf("controller not configured")
 	ErrNoMediaPlayer    = errors.New("the device's media player is not known yet")
+	ErrNoLight          = errors.New("the device's light is not known yet")
+	ErrInvalidLight     = errors.New("invalid light setting")
 	ErrCommandQueueFull = errors.New("the device command queue is full")
 )
 
@@ -78,6 +81,8 @@ type Config struct {
 	PlaybackTimeout time.Duration
 	// AnnounceQueueTimeout <= 0 means DefaultAnnounceQueueTimeout.
 	AnnounceQueueTimeout time.Duration
+	// LightKey returns the key of the device's light, or 0 while it is unknown.
+	LightKey func() uint32
 	// ChunkedTTS speaks a voice reply sentence by sentence (experimental).
 	ChunkedTTS     bool
 	Conversational ConversationalConfig
@@ -110,6 +115,11 @@ type Controller struct {
 	volume       float32
 	muted        bool
 	playerKnown  bool
+	playerBusy   bool
+
+	lightMu  sync.Mutex
+	light    LightSettings
+	lightSet bool
 
 	pendingID     string
 	thinkingTimer *time.Timer
@@ -246,14 +256,25 @@ func (c *Controller) snapshot() status {
 	return status{}
 }
 
+const mediaPlayerStateIdle = "MEDIA_PLAYER_STATE_IDLE"
+
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 	c.volume, c.muted, c.playerKnown = event.Volume, event.Muted, true
+
+	wasBusy := c.playerBusy
+	c.playerBusy = event.State != mediaPlayerStateIdle
+
+	defer func() {
+		if wasBusy && !c.playerBusy && c.phase == PhaseIdle && !c.announcing {
+			c.restoreLight()
+		}
+	}()
 
 	if c.ttsCleanup == nil {
 		return
 	}
 
-	if event.State != "MEDIA_PLAYER_STATE_IDLE" {
+	if event.State != mediaPlayerStateIdle {
 		c.playbackSeen = true
 		c.playerIdle = false
 
@@ -342,11 +363,6 @@ func (c *Controller) TriggerTTS(text string) error {
 	return nil
 }
 
-func (c *Controller) ControlLight(action, entityID string, brightness int, color RGB) error {
-	slog.Info("controlling light", "action", action, "entity", entityID)
-	return nil
-}
-
 func (c *Controller) SetVolume(level float32) error {
 	slog.Info("setting volume", "level", level)
 
@@ -371,12 +387,112 @@ func (c *Controller) DecreaseVolume() error {
 	})
 }
 
-// sendMediaPlayerCommand queues the command for the device's media player. It fails instead of
-// blocking, so a caller such as a model tool learns the command was not sent.
 func (c *Controller) sendMediaPlayerCommand(build func(key uint32) esphome.Command) error {
-	key := c.getMediaPlayerKey()
+	return c.sendCommand(c.getMediaPlayerKey(), ErrNoMediaPlayer, build)
+}
+
+// LightSettings describes a change to the device's light.
+type LightSettings struct {
+	// On turns the light on; false turns it off and ignores the rest.
+	On bool
+	// Brightness is 0 to 1; nil leaves it unchanged.
+	Brightness *float32
+	// Color has each channel 0 to 255; nil leaves it unchanged.
+	Color *RGB
+}
+
+const maxColorChannel = 255
+
+// SetLight changes the device's light and remembers the setting. The firmware resets the light to
+// its idle colour whenever a conversation or playback ends, so the controller sets it again then.
+func (c *Controller) SetLight(settings LightSettings) error {
+	if err := c.sendLight(settings); err != nil {
+		return err
+	}
+
+	c.rememberLight(settings)
+
+	return nil
+}
+
+// rememberLight keeps the colour and brightness of earlier settings the new one leaves open, so
+// "10 percent" after "red" restores to dim red.
+func (c *Controller) rememberLight(settings LightSettings) {
+	c.lightMu.Lock()
+	defer c.lightMu.Unlock()
+
+	if settings.Brightness == nil {
+		settings.Brightness = c.light.Brightness
+	}
+
+	if settings.Color == nil {
+		settings.Color = c.light.Color
+	}
+
+	c.light, c.lightSet = settings, true
+}
+
+// restoreLight sets the light again to what was last asked for. It runs when the device reports
+// it is idle, which it does only after the firmware has reset the light.
+func (c *Controller) restoreLight() {
+	c.lightMu.Lock()
+	settings, set := c.light, c.lightSet
+	c.lightMu.Unlock()
+
+	if !set {
+		return
+	}
+
+	if err := c.sendLight(settings); err != nil {
+		slog.Warn("restoring the light failed", "error", err)
+	}
+}
+
+func (c *Controller) sendLight(settings LightSettings) error {
+	payload := esphome.LightPayload{On: settings.On}
+
+	if settings.On {
+		if b := settings.Brightness; b != nil {
+			if *b < 0 || *b > 1 {
+				return fmt.Errorf("%w: brightness %v is outside 0 to 1", ErrInvalidLight, *b)
+			}
+
+			payload.HasBrightness, payload.Brightness = true, *b
+		}
+
+		if rgb := settings.Color; rgb != nil {
+			for _, channel := range []int{rgb.R, rgb.G, rgb.B} {
+				if channel < 0 || channel > maxColorChannel {
+					return fmt.Errorf("%w: colour channel %d is outside 0 to %d", ErrInvalidLight, channel, maxColorChannel)
+				}
+			}
+
+			payload.HasColor = true
+			payload.Red = float32(rgb.R) / maxColorChannel
+			payload.Green = float32(rgb.G) / maxColorChannel
+			payload.Blue = float32(rgb.B) / maxColorChannel
+		}
+	}
+
+	var key uint32
+	if c.config.LightKey != nil {
+		key = c.config.LightKey()
+	}
+
+	slog.Info("sending light setting", "on", settings.On)
+
+	return c.sendCommand(key, ErrNoLight, func(key uint32) esphome.Command {
+		payload.Key = key
+
+		return esphome.Command{Type: esphome.CommandLightSet, Payload: payload}
+	})
+}
+
+// sendCommand queues the command for the device entity with the given key. It fails instead of
+// blocking, so a caller such as a model tool learns the command was not sent.
+func (c *Controller) sendCommand(key uint32, missing error, build func(key uint32) esphome.Command) error {
 	if key == 0 {
-		return ErrNoMediaPlayer
+		return missing
 	}
 
 	select {

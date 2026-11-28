@@ -17,6 +17,7 @@ const (
 	CommandVolumeDown
 	CommandVolumeSet
 	CommandPlayMedia
+	CommandLightSet
 )
 
 type Command struct {
@@ -49,6 +50,19 @@ type PlayMediaPayload struct {
 	// Enqueue adds URL to the end of the announcement playlist instead of replacing
 	// what is playing.
 	Enqueue bool
+}
+
+// LightPayload sets the light with the given key. Without On it turns the light off and ignores
+// the rest. Brightness and the colour channels are 0 to 1.
+type LightPayload struct {
+	Key           uint32
+	On            bool
+	HasBrightness bool
+	Brightness    float32
+	HasColor      bool
+	Red           float32
+	Green         float32
+	Blue          float32
 }
 
 func containsLower(s, substr string) bool {

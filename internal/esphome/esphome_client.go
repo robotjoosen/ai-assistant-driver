@@ -39,6 +39,8 @@ const (
 	msgLightStateResponse               = 24
 	msgSwitchStateResponse              = 26
 	msgSelectStateResponse              = 53
+	msgListEntitiesLightResponse        = 15
+	msgLightCommandRequest              = 32
 	msgListEntitiesMediaPlayerResponse  = 63
 	msgMediaPlayerStateResponse         = 64
 	msgMediaPlayerCommandRequest        = 65
@@ -253,6 +255,8 @@ func getMessageForTypeID(typeID uint64) proto.Message {
 		return &api.SwitchStateResponse{}
 	case msgSelectStateResponse:
 		return &api.SelectStateResponse{}
+	case msgListEntitiesLightResponse:
+		return &api.ListEntitiesLightResponse{}
 	case msgListEntitiesMediaPlayerResponse:
 		return &api.ListEntitiesMediaPlayerResponse{}
 	case msgMediaPlayerStateResponse:
@@ -462,6 +466,15 @@ func (c *ESPHomeClient) SendMediaPlayerVolume(key uint32, volume float32) error 
 	}
 
 	slog.Debug("MediaPlayerVolume sent", "key", key, "volume", volume)
+	return nil
+}
+
+// SendLightRequest sends a prepared light command to the device.
+func (c *ESPHomeClient) SendLightRequest(msg *api.LightCommandRequest) error {
+	if err := c.SendMessage(msgLightCommandRequest, msg); err != nil {
+		return fmt.Errorf("sending light request: %w", err)
+	}
+
 	return nil
 }
 

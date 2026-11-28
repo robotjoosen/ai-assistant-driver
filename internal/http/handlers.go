@@ -146,18 +146,23 @@ func (s *Server) handleLights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Action == "" {
-		writeProblem(w, http.StatusBadRequest, "Bad Request", "Action is required")
+	if req.Action != "on" && req.Action != "off" {
+		writeProblem(w, http.StatusBadRequest, "Bad Request", `Action must be "on" or "off"`)
 		return
 	}
 
-	color := controller.RGB{
-		R: req.Color.R,
-		G: req.Color.G,
-		B: req.Color.B,
+	settings := controller.LightSettings{On: req.Action == "on"}
+
+	if req.Brightness != 0 {
+		brightness := float32(req.Brightness) / 100
+		settings.Brightness = &brightness
 	}
 
-	if err := ctrl.ControlLight(req.Action, req.EntityID, req.Brightness, color); err != nil {
+	if req.Color != (ColorJSON{}) {
+		settings.Color = &controller.RGB{R: req.Color.R, G: req.Color.G, B: req.Color.B}
+	}
+
+	if err := ctrl.SetLight(settings); err != nil {
 		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Light control failed: %v", err))
 		return
 	}

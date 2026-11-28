@@ -97,6 +97,7 @@ type Client struct {
 	stopChannel          chan struct{}
 	binarySensorEntities map[uint32]string
 	mediaPlayerKey       uint32
+	lightKey             uint32
 	buttonLastState      map[uint32]bool
 	reconnectConfig      ReconnectConfig
 	ctx                  context.Context
@@ -261,6 +262,8 @@ func (c *Client) handleMessage(msg proto.Message) {
 		c.handleListEntitiesBinarySensor(m)
 	case *api.ListEntitiesMediaPlayerResponse:
 		c.handleListEntitiesMediaPlayer(m)
+	case *api.ListEntitiesLightResponse:
+		c.handleListEntitiesLight(m)
 	case *api.BinarySensorStateResponse:
 		c.handleBinarySensorState(m)
 	case *api.LightStateResponse:
@@ -360,6 +363,15 @@ func (c *Client) handleListEntitiesMediaPlayer(resp *api.ListEntitiesMediaPlayer
 	slog.Debug("listed media player entity", "key", resp.Key, "name", resp.Name)
 	c.mu.Lock()
 	c.mediaPlayerKey = resp.Key
+	c.mu.Unlock()
+}
+
+// handleListEntitiesLight remembers the light's key.
+// shortcut: one light, the last one listed wins; upgrade when a device has several.
+func (c *Client) handleListEntitiesLight(resp *api.ListEntitiesLightResponse) {
+	slog.Debug("listed light entity", "key", resp.Key, "name", resp.Name)
+	c.mu.Lock()
+	c.lightKey = resp.Key
 	c.mu.Unlock()
 }
 
@@ -470,6 +482,14 @@ func (c *Client) MediaPlayerKey() uint32 {
 	return c.mediaPlayerKey
 }
 
+// LightKey returns the key of the device's light, or 0 before it was listed.
+func (c *Client) LightKey() uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.lightKey
+}
+
 func (c *Client) handleCommands() {
 	for {
 		select {
@@ -528,12 +548,50 @@ func (c *Client) processCommand(cmd Command) {
 			payload = p
 		}
 		c.sendMediaPlayerVolume(payload.Key, payload.Level)
+	case CommandLightSet:
+		var payload LightPayload
+		if p, ok := cmd.Payload.(LightPayload); ok {
+			payload = p
+		}
+		c.sendLight(payload)
 	case CommandPlayMedia:
 		var payload PlayMediaPayload
 		if p, ok := cmd.Payload.(PlayMediaPayload); ok {
 			payload = p
 		}
 		c.sendPlayMedia(payload)
+	}
+}
+
+// buildLightRequest turns on with the given brightness and colour, or off. Turning on also clears
+// any running effect, since the firmware pulses the light while it listens.
+func buildLightRequest(payload LightPayload) *api.LightCommandRequest {
+	req := &api.LightCommandRequest{Key: payload.Key, HasState: true, State: payload.On}
+	if !payload.On {
+		return req
+	}
+
+	req.HasEffect, req.Effect = true, "None"
+
+	if payload.HasBrightness {
+		req.HasBrightness, req.Brightness = true, payload.Brightness
+	}
+
+	if payload.HasColor {
+		req.HasRgb, req.Red, req.Green, req.Blue = true, payload.Red, payload.Green, payload.Blue
+	}
+
+	return req
+}
+
+func (c *Client) sendLight(payload LightPayload) {
+	if payload.Key == 0 {
+		slog.Warn("light key is 0, cannot send light command")
+		return
+	}
+
+	if err := c.esphomeClient.SendLightRequest(buildLightRequest(payload)); err != nil {
+		slog.Error("failed to send light command", "error", err)
 	}
 }
 

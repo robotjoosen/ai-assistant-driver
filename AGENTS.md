@@ -347,10 +347,16 @@ Tool availability per channel:
 - SSH can use all MCP tools.
 - Voice can use only MCP tools from servers with `"voice": true` (default `false`). Anything the
   microphone hears could otherwise trigger a side-effecting tool.
-- Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`) are available to both.
+- Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`, `set_light`) are available
+  to both.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
   firmware); `get_volume` reports the volume and mute state the device last sent. Both fail with
-  an error when the device has not sent its media player state yet.
+  an error when the device has not sent its media player state yet. `set_light` takes `color`
+  (`#RRGGBB`), `brightness` (0 to 100) and `on`. The sample firmware drives its single status LED
+  itself and resets it to the idle colour whenever a conversation or playback ends, so the daemon
+  sets the last requested light again when the device reports it is idle. That memory lives in
+  the daemon: it is lost on a restart, and a device error (the firmware resets 2 s later) is not
+  covered. Listening, thinking and reply colours stay the firmware's.
 
 ## Voice device button
 

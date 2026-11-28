@@ -14,6 +14,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/chat"
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/light"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/volume"
 )
@@ -111,6 +112,7 @@ func main() {
 			PlaybackTimeout:      cfg.Agent.VoicePlaybackTimeout,
 			AnnounceQueueTimeout: cfg.Agent.SpeakQueueTimeout,
 			ChunkedTTS:           cfg.Conversational.TTSChunked,
+			LightKey:             esphomeClient.LightKey,
 			Conversational: controller.ConversationalConfig{
 				StoragePath: cfg.Conversational.StoragePath,
 			},
@@ -126,6 +128,7 @@ func main() {
 
 	nativeTools := newNativeTools(cfg)
 	nativeTools = append(nativeTools, volume.NewTools(ctrl)...)
+	nativeTools = append(nativeTools, light.NewTool(ctrl))
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)

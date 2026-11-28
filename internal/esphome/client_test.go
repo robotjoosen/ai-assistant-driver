@@ -103,3 +103,37 @@ func TestBuildPlayMediaRequest_Enqueue(t *testing.T) {
 		t.Error("an enqueued play must still carry the URL and the announcement flag")
 	}
 }
+
+func TestBuildLightRequest(t *testing.T) {
+	on := buildLightRequest(LightPayload{
+		Key: 9, On: true,
+		HasBrightness: true, Brightness: 0.5,
+		HasColor: true, Red: 1, Green: 0.5, Blue: 0,
+	})
+
+	if on.Key != 9 || !on.HasState || !on.State {
+		t.Errorf("state = key %d has %v on %v, want key 9, on", on.Key, on.HasState, on.State)
+	}
+
+	if !on.HasBrightness || on.Brightness != 0.5 {
+		t.Errorf("brightness = %v/%v, want 0.5", on.HasBrightness, on.Brightness)
+	}
+
+	if !on.HasRgb || on.Red != 1 || on.Green != 0.5 || on.Blue != 0 {
+		t.Errorf("rgb = %v %v/%v/%v, want 1/0.5/0", on.HasRgb, on.Red, on.Green, on.Blue)
+	}
+
+	if !on.HasEffect || on.Effect != "None" {
+		t.Errorf("effect = %v/%q, want None so a firmware pulse stops", on.HasEffect, on.Effect)
+	}
+
+	plainOn := buildLightRequest(LightPayload{Key: 9, On: true})
+	if plainOn.HasBrightness || plainOn.HasRgb {
+		t.Error("turning on without settings must leave brightness and colour alone")
+	}
+
+	off := buildLightRequest(LightPayload{Key: 9})
+	if !off.HasState || off.State || off.HasEffect {
+		t.Errorf("off = has %v state %v effect %v, want an explicit off and no effect", off.HasState, off.State, off.HasEffect)
+	}
+}
