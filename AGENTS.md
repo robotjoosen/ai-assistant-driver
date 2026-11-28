@@ -244,6 +244,8 @@ func TestAudioProcessor_RejectsInvalidSampleRate(t *testing.T) {
 .
 ├── cmd/
 │   └── ai-assistant-driver/   # Main application entry point
+├── deploy/
+│   └── wyoming-moonshine/     # Wyoming speech-to-text server around Moonshine
 ├── internal/
 │   ├── agent/                 # Inbox/outbox agent and channel router
 │   ├── chat/                  # SSH chat channel: unix socket server and `chat` client
@@ -265,6 +267,15 @@ func TestAudioProcessor_RejectsInvalidSampleRate(t *testing.T) {
 ## Wyoming Protocol
 
 This project uses the [Wyoming Protocol](./docs/wyoming.md) for communication with faster-whisper and other voice services.
+
+For speech-to-text, `STT_HOST` and `STT_PORT` can point at `wyoming-faster-whisper` (the default
+port 10300) or at the Moonshine server in `deploy/wyoming-moonshine`, which answers the same
+protocol. Moonshine takes about 0.3 s for a short command on a Raspberry Pi 5 where Whisper takes
+1.2 s, because its cost grows with the length of the audio and Whisper always encodes a 30 s
+window. It is English only. Install it in a virtual environment (`pip install
+useful-moonshine-onnx wyoming`), run `server.py --uri tcp://127.0.0.1:10301 --model
+moonshine/base`, and set `STT_PORT=10301`. Its log carries timing and audio levels, never the
+transcript.
 
 ## ESPHOME RPC
 
@@ -414,6 +425,7 @@ The values below are starting points to try, not measured benchmarks. Defaults a
 |---|---|---|---|
 | `VAD_MIN_SILENCE_MS` | `1000` | `600` | A pause this long ends the turn, measured in real audio time (the device sends 18.75 ms chunks, not 32 ms ones). Shorter ends the turn sooner but cuts off slow speakers. Try `500` if `600` feels slow. |
 | Whisper model (`wyoming-faster-whisper`) | set when that service is started | `--model tiny.en --compute-type int8 --language en` | Whisper always encodes a 30 s window, so on a Pi 5 it takes about 1.2 s even for one second of speech; no setting changes that. `tiny.en` is as fast as `tiny-int8` and more accurate. `base.en` takes about 2.6 s. A different engine, whose cost grows with the audio length, is the only way to go faster. |
+| Speech engine | `wyoming-faster-whisper` | Moonshine `base` (`deploy/wyoming-moonshine`) | About 0.3 s for a short command against 1.2 s for Whisper (measured on a Pi 5: 0.28 to 0.39 s for 1.4 to 2.8 s of speech, 0.72 s for 4 s). `moonshine/tiny` is faster (0.17 to 0.42 s) but misheard "Set" as "Said". It can return an empty transcript for audio that is not English speech. |
 | Piper voice | set when that service is started | a medium or low quality voice | Low is faster to synthesize, at lower quality. |
 | Ollama Cloud model (`LLM_MODEL`) | none (required) | a small, fast model | It must support tool calling. List models with `https://ollama.com/api/tags`; capabilities vary by model. |
 | `LLM_SYSTEM_MESSAGE` | empty | keep it short | Voice replies already get a hint asking for short answers. |
