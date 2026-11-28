@@ -93,6 +93,12 @@ api:
   on_client_disconnected:
     - script.execute: draw_display
 
+# The daemon serves its replies as WAV; the speaker media player only compiles the
+# codec named in announcement_pipeline.format (FLAC), so enable the WAV decoder too.
+audio:
+  codecs:
+    wav:
+
 ota:
   - platform: esphome
     id: ota_esphome
@@ -143,9 +149,11 @@ binary_sensor:
                       not:
                         voice_assistant.is_running:
                     then:
-                      - voice_assistant.start:                     
+                      - lambda: id(continue_conversation) = true;
+                      - voice_assistant.start:
                     else:
-                      - voice_assistant.stop:                     
+                      - lambda: id(continue_conversation) = false;
+                      - voice_assistant.stop:
       - timing:
           - ON for at least 10s
         then:
@@ -271,7 +279,7 @@ media_player:
             # Ensure VA stops before moving on
             - if:
                 condition:
-                  - lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+                  - lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
                 then:
                   - wait_until:
                       - not:
@@ -303,6 +311,7 @@ micro_wake_word:
     - hey_jarvis
     - alexa
   on_wake_word_detected:
+    - lambda: id(continue_conversation) = false;
     - if:
         condition:
           switch.is_on: wake_sound
@@ -324,6 +333,7 @@ voice_assistant:
   auto_gain: 31dBFS
   volume_multiplier: 2.0
   on_listening:
+    - lambda: id(turn_got_reply) = false;
     - if:
         condition:
           - switch.is_on: use_listen_light
@@ -356,11 +366,17 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: draw_display
   on_stt_end:
+    - if:
+        condition:
+          lambda: return x.empty();
+        then:
+          - lambda: id(continue_conversation) = false;
     - text_sensor.template.publish:
         id: text_request
         state: !lambda return x;
     - script.execute: draw_display
   on_tts_start:
+    - lambda: id(turn_got_reply) = true;
     - if:
         condition:
           - switch.is_on: use_listen_light
@@ -390,25 +406,39 @@ voice_assistant:
                 media_player.is_announcing:
             - not:
                 speaker.is_playing:
-    # Restart only mWW if enabled; streaming wake words automatically restart
     - if:
         condition:
-          - lambda: return id(wake_word_engine_location).state == "On device";
+          lambda: return id(continue_conversation) && id(turn_got_reply);
         then:
-          - lambda: id(va).set_use_wake_word(false);
-          - micro_wake_word.start:
-    - script.execute: set_idle_or_mute_phase
-    - script.execute: draw_display
-    # Clear text sensors
-    - text_sensor.template.publish:
-        id: text_request
-        state: ""
-    - text_sensor.template.publish:
-        id: text_response
-        state: ""
-    - script.execute: reset_led
+          # Button conversation: listen again for the next turn
+          - wait_until:
+              condition:
+                not:
+                  voice_assistant.is_running:
+              timeout: 2s
+          - voice_assistant.start:
+        else:
+          - lambda: id(continue_conversation) = false;
+          # Restart only mWW if enabled; streaming wake words automatically restart
+          - if:
+              condition:
+                - lambda: return id(wake_word_engine_location).current_option() == "On device";
+              then:
+                - lambda: id(va).set_use_wake_word(false);
+                - micro_wake_word.start:
+          - script.execute: set_idle_or_mute_phase
+          - script.execute: draw_display
+          # Clear text sensors
+          - text_sensor.template.publish:
+              id: text_request
+              state: ""
+          - text_sensor.template.publish:
+              id: text_response
+              state: ""
+          - script.execute: reset_led
 
   on_error:
+    - lambda: id(continue_conversation) = false;
     - if:
         condition:
           lambda: return !id(init_in_progress);
@@ -479,7 +509,7 @@ script:
     then:
       - if:
           condition:
-            - lambda: return id(wake_word_engine_location).state == "On device";
+            - lambda: return id(wake_word_engine_location).current_option() == "On device";
             - switch.is_on: use_listen_light
           then:
             - light.turn_on:
@@ -492,7 +522,7 @@ script:
           else:
             - if:
                 condition:
-                  - lambda: return id(wake_word_engine_location).state != "On device";
+                  - lambda: return id(wake_word_engine_location).current_option() != "On device";
                   - switch.is_on: use_listen_light
                 then:
                   - light.turn_on:
@@ -508,7 +538,7 @@ script:
     then:
       - if:
           condition:
-            lambda: return !id(init_in_progress);
+            lambda: return !id(init_in_progress) && !id(s3_box_lcd).is_failed();
           then:
             - if:
                 condition:
@@ -660,7 +690,7 @@ script:
             and:
               - not:
                   - voice_assistant.is_running:
-              - lambda: return id(wake_word_engine_location).state == "On device";
+              - lambda: return id(wake_word_engine_location).current_option() == "On device";
           then:
             - lambda: id(va).set_use_wake_word(false);
             - micro_wake_word.start:
@@ -669,7 +699,7 @@ script:
             and:
               - not:
                   - voice_assistant.is_running:
-              - lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+              - lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
           then:
             - lambda: id(va).set_use_wake_word(true);
             - voice_assistant.start_continuous:
@@ -678,13 +708,13 @@ script:
     then:
       - if:
           condition:
-            lambda: return id(wake_word_engine_location).state == "In Home Assistant";
+            lambda: return id(wake_word_engine_location).current_option() == "In Home Assistant";
           then:
             - lambda: id(va).set_use_wake_word(false);
             - voice_assistant.stop:
       - if:
           condition:
-            lambda: return id(wake_word_engine_location).state == "On device";
+            lambda: return id(wake_word_engine_location).current_option() == "On device";
           then:
             - micro_wake_word.stop:
   # Set the voice assistant phase to idle or muted, depending on if the software mute switch is activated
@@ -844,6 +874,14 @@ select:
                         - micro_wake_word.start
 
 globals:
+  - id: turn_got_reply
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: continue_conversation
+    type: bool
+    restore_value: false
+    initial_value: "false"
   - id: init_in_progress
     type: bool
     restore_value: false

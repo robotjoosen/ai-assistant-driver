@@ -346,6 +346,14 @@ Tool availability per channel:
   microphone hears could otherwise trigger a side-effecting tool.
 - Native tools (weather, OpenWrt, speedtest) are available to both.
 
+## Voice device button
+
+The sample firmware (`docs/esphome/device.config.yaml`, built for ESPHome 2026.8) uses the IO0
+button as a conversation key. Press once to start listening; after each spoken reply the device
+listens again, until a turn gets no speech (no reply) or you press IO0 again to stop. The wake word
+still starts a single question and answer. The +/- buttons are not wired to anything yet. The
+display is optional: drawing is skipped when it is not attached.
+
 ## Latency tuning
 
 ### Reading the timing logs
