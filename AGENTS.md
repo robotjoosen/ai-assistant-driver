@@ -446,7 +446,11 @@ at a time and compare against the same questions, so you know which change helpe
   risk.
 - Unanswered inbox messages are lost on restart (no durable inbox).
 - Ollama speech is not used (Linux support pending, not available on Ollama Cloud as of Oct 2026).
-  Piper and Whisper still run as Wyoming services on the Pi or elsewhere.
+  Piper and the speech-to-text service still run as Wyoming services on the Pi or elsewhere.
+- Moonshine is English only. It returned an empty transcript for two live turns on 2026-11-28 whose
+  cause is not known. The daemon ends the voice session and the owner repeats the command. The
+  [capture design](./docs/superpowers/specs/2026-11-28-moonshine-empty-transcript-capture.md)
+  says when to investigate and how.
 
 ---
 
