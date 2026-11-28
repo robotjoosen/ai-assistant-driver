@@ -8,8 +8,9 @@ import (
 // SplitSentences splits text after a '.', '!', '?' or newline that is followed by
 // whitespace or the end of the text, so "3.5" stays whole. Pieces shorter than minLen
 // runes are merged with the next one, and a short tail joins the previous piece, so the
-// device is not fed many tiny files. It returns nil for blank text.
-func SplitSentences(text string, minLen int) []string {
+// device is not fed many tiny files. The first piece only has to reach firstMin runes, which
+// lets speech start sooner. It returns nil for blank text.
+func SplitSentences(text string, firstMin, minLen int) []string {
 	runes := []rune(text)
 
 	var pieces []string
@@ -42,7 +43,12 @@ func SplitSentences(text string, minLen int) []string {
 			pending += " " + piece
 		}
 
-		if len([]rune(pending)) >= minLen {
+		threshold := minLen
+		if len(chunks) == 0 {
+			threshold = firstMin
+		}
+
+		if len([]rune(pending)) >= threshold {
 			chunks = append(chunks, pending)
 			pending = ""
 		}

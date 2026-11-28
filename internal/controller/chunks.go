@@ -9,7 +9,12 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 )
 
-const minChunkChars = 60
+// The first piece of a reply is short, so speech starts as soon as it is synthesized; the rest
+// are longer, so the device is not fed many tiny files.
+const (
+	firstChunkChars = 30
+	minChunkChars   = 60
+)
 
 type chunkResult struct {
 	token    uint64
@@ -27,7 +32,7 @@ func (c *Controller) speechChunks(text string) []string {
 		return nil
 	}
 
-	chunks := phases.SplitSentences(text, minChunkChars)
+	chunks := phases.SplitSentences(text, firstChunkChars, minChunkChars)
 	if len(chunks) < 2 {
 		return nil
 	}
