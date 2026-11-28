@@ -95,6 +95,7 @@ func (a *Agent) handle(ctx context.Context, msg Message) {
 
 	a.cfg.Recorder.AddMessageFrom(msg.Origin.String(), msg.Text, text)
 
+	// Delivery gets its own timeout: the thinking one may be spent, and a hung sink must not stop the worker.
 	sendCtx, cancel := a.messageContext(ctx, time.Time{})
 	defer cancel()
 	ex := Exchange{

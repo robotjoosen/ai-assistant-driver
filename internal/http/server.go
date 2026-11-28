@@ -109,6 +109,8 @@ func detectOutboundIP() string {
 	return ip
 }
 
+// SetController attaches the controller after construction: the controller takes this server
+// as its WAV server, so neither can be built first.
 func (s *Server) SetController(ctrl *controller.Controller) {
 	s.controller = ctrl
 }

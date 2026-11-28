@@ -37,6 +37,8 @@ type OllamaClient struct {
 	keepAlive     *api.Duration
 }
 
+// bearerTransport adds the API key to requests for the configured scheme and host only,
+// so a redirect elsewhere never receives it.
 type bearerTransport struct {
 	apiKey string
 	scheme string

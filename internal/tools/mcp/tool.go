@@ -34,6 +34,7 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 			return "", fmt.Errorf("calling MCP tool %s: %w", t.name, ctx.Err())
 		}
 
+		// Not %w: wrapping err would keep the URL reachable through Unwrap.
 		return "", fmt.Errorf("calling MCP tool %s: %s", t.name, redact(t.config, err))
 	}
 

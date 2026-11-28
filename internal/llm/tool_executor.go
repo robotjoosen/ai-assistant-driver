@@ -87,7 +87,8 @@ func (e *ToolExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
 	}
 }
 
-// GetTools returns the tools sorted by name.
+// GetTools returns the tools sorted by name. A stable order keeps the request prefix identical
+// between calls so the model server can reuse its prompt cache.
 func (e *ToolExecutor) GetTools() []Tool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

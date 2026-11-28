@@ -36,6 +36,8 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 	}
 }
 
+// handleStopRequest handles a stop pressed on the device. The device waits for RUN_END after
+// its stop request, so a listening session is closed and ended explicitly.
 func (c *Controller) handleStopRequest() {
 	switch c.phase {
 	case PhaseListening:

@@ -22,6 +22,8 @@ var version = "dev"
 const inboxSize = 16
 
 func main() {
+	// --version and chat run before loadConfiguration: they must work without the required
+	// environment variables and must never start the daemon.
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println(version)
 		return

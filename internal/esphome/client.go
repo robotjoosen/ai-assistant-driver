@@ -579,6 +579,7 @@ func (c *Client) sendPlayMedia(payload PlayMediaPayload) {
 	slog.Info("play media announcement sent", "key", payload.Key, "host", urlHost(payload.URL))
 }
 
+// urlHost returns only the host of rawURL so logs never carry paths or tokens.
 func urlHost(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {

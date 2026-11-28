@@ -91,6 +91,8 @@ func newTransport(cfg ServerConfig) sdk.Transport {
 	return &sdk.CommandTransport{Command: cmd}
 }
 
+// inheritedEnv is all a stdio server takes from the daemon's environment; other secrets
+// reach a server only through ServerConfig.Env.
 var inheritedEnv = map[string]bool{
 	"PATH": true, "HOME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
 	"USER": true, "LOGNAME": true, "SHELL": true, "TERM": true,
@@ -119,6 +121,8 @@ func transportName(cfg ServerConfig) string {
 	return "stdio"
 }
 
+// redact replaces the URL, command and arguments in err, since they may carry tokens and
+// the SDK echoes them.
 func redact(cfg ServerConfig, err error) string {
 	text := err.Error()
 	secrets := append([]string{cfg.URL, cfg.Command}, cfg.Args...)

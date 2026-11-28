@@ -93,6 +93,7 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 	return response
 }
 
+// logLLMCall logs sizes only, never the text itself.
 func logLLMCall(round int, started time.Time, response string, toolCalls []llm.ToolCall) {
 	slog.Info("llm call",
 		slog.Int("round", round),

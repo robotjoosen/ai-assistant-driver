@@ -81,6 +81,7 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 	}
 }
 
+// newDialer enables TCP keepalive so a device that vanishes without closing is noticed.
 func newDialer() *net.Dialer {
 	return &net.Dialer{
 		Timeout: 10 * time.Second,
