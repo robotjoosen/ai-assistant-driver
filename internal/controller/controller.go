@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -48,6 +49,8 @@ var (
 	ErrNotIdle          = fmt.Errorf("controller not in idle state")
 	ErrInvalidPhase     = fmt.Errorf("invalid phase for operation")
 	ErrControllerNotSet = fmt.Errorf("controller not configured")
+	ErrNoMediaPlayer    = errors.New("the device's media player is not known yet")
+	ErrCommandQueueFull = errors.New("the device command queue is full")
 )
 
 type RGB struct {
@@ -89,6 +92,9 @@ type status struct {
 	phase       Phase
 	transcript  string
 	llmResponse string
+	volume      float32
+	muted       bool
+	playerKnown bool
 }
 
 type Controller struct {
@@ -101,6 +107,9 @@ type Controller struct {
 	ttsCleanup   func()
 	announcing   bool
 	playbackSeen bool
+	volume       float32
+	muted        bool
+	playerKnown  bool
 
 	pendingID     string
 	thinkingTimer *time.Timer
@@ -218,7 +227,14 @@ func (c *Controller) Run(ctx context.Context) {
 		}
 
 		c.drainAnnouncements()
-		c.published.Store(&status{c.phase, c.transcript, c.llmResponse})
+		c.published.Store(&status{
+			phase:       c.phase,
+			transcript:  c.transcript,
+			llmResponse: c.llmResponse,
+			volume:      c.volume,
+			muted:       c.muted,
+			playerKnown: c.playerKnown,
+		})
 	}
 }
 
@@ -231,6 +247,8 @@ func (c *Controller) snapshot() status {
 }
 
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
+	c.volume, c.muted, c.playerKnown = event.Volume, event.Muted, true
+
 	if c.ttsCleanup == nil {
 		return
 	}
@@ -292,6 +310,14 @@ func (c *Controller) CurrentLLMResponse() string {
 	return c.snapshot().llmResponse
 }
 
+// Volume reports the speaker volume (0 to 1) and mute state the device last sent. known is false
+// until the device has sent its media player state.
+func (c *Controller) Volume() (level float32, muted, known bool) {
+	s := c.snapshot()
+
+	return s.volume, s.muted, s.playerKnown
+}
+
 func (c *Controller) TriggerListening() error {
 	if phase := c.snapshot().phase; phase != PhaseIdle {
 		return fmt.Errorf("%w: current phase is %s, expected %s", ErrNotIdle, phase, PhaseIdle)
@@ -323,21 +349,40 @@ func (c *Controller) ControlLight(action, entityID string, brightness int, color
 
 func (c *Controller) SetVolume(level float32) error {
 	slog.Info("setting volume", "level", level)
-	key := c.getMediaPlayerKey()
-	c.commands <- esphome.Command{Type: esphome.CommandVolumeSet, Payload: esphome.VolumeSetPayload{Key: key, Level: level}}
-	return nil
+
+	return c.sendMediaPlayerCommand(func(key uint32) esphome.Command {
+		return esphome.Command{Type: esphome.CommandVolumeSet, Payload: esphome.VolumeSetPayload{Key: key, Level: level}}
+	})
 }
 
 func (c *Controller) IncreaseVolume() error {
 	slog.Info("increasing volume")
-	key := c.getMediaPlayerKey()
-	c.commands <- esphome.Command{Type: esphome.CommandVolumeUp, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
-	return nil
+
+	return c.sendMediaPlayerCommand(func(key uint32) esphome.Command {
+		return esphome.Command{Type: esphome.CommandVolumeUp, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
+	})
 }
 
 func (c *Controller) DecreaseVolume() error {
 	slog.Info("decreasing volume")
+
+	return c.sendMediaPlayerCommand(func(key uint32) esphome.Command {
+		return esphome.Command{Type: esphome.CommandVolumeDown, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
+	})
+}
+
+// sendMediaPlayerCommand queues the command for the device's media player. It fails instead of
+// blocking, so a caller such as a model tool learns the command was not sent.
+func (c *Controller) sendMediaPlayerCommand(build func(key uint32) esphome.Command) error {
 	key := c.getMediaPlayerKey()
-	c.commands <- esphome.Command{Type: esphome.CommandVolumeDown, Payload: esphome.MediaPlayerCommandPayload{Key: key}}
-	return nil
+	if key == 0 {
+		return ErrNoMediaPlayer
+	}
+
+	select {
+	case c.commands <- build(key):
+		return nil
+	default:
+		return ErrCommandQueueFull
+	}
 }

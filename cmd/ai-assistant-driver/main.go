@@ -15,6 +15,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/volume"
 )
 
 var version = "dev"
@@ -124,6 +125,7 @@ func main() {
 	httpServer.SetController(ctrl)
 
 	nativeTools := newNativeTools(cfg)
+	nativeTools = append(nativeTools, volume.NewTools(ctrl)...)
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)
