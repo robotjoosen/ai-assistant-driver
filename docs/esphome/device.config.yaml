@@ -189,6 +189,18 @@ binary_sensor:
     on_release:
       - logger.log: "Button was released"
 
+# The colour of the LED in each phase is kept in a virtual light per phase. ESPHome restores a
+# light's state from flash across reboots, and the lights show up in the native API, so the
+# daemon (or Home Assistant) can change a phase colour and it stays until it is changed again.
+# Listening and thinking pulse, and a pulse sets its own brightness, so only their colour applies.
+output:
+  - platform: template
+    id: phase_light_sink
+    type: float
+    write_action:
+      - lambda: |-
+          (void) state;
+
 light:
   - platform: esp32_rmt_led_strip
     id: led
@@ -213,6 +225,74 @@ light:
           update_interval: 100ms
           min_brightness: 50%
           max_brightness: 100%
+
+  - platform: rgb
+    id: idle_light
+    name: "Idle light"
+    entity_category: config
+    red: phase_light_sink
+    green: phase_light_sink
+    blue: phase_light_sink
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 0s
+    initial_state:
+      brightness: 30%
+      red: 100%
+      green: 89%
+      blue: 71%
+    on_state:
+      # Show a changed idle colour right away, unless something else owns the LED.
+      - if:
+          condition:
+            - lambda: return !id(init_in_progress);
+            - not:
+                voice_assistant.is_running:
+            - not:
+                media_player.is_announcing:
+          then:
+            - script.execute: reset_led
+  - platform: rgb
+    id: listening_light
+    name: "Listening light"
+    entity_category: config
+    red: phase_light_sink
+    green: phase_light_sink
+    blue: phase_light_sink
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 0s
+    initial_state:
+      brightness: 100%
+      red: 0%
+      green: 0%
+      blue: 100%
+  - platform: rgb
+    id: thinking_light
+    name: "Thinking light"
+    entity_category: config
+    red: phase_light_sink
+    green: phase_light_sink
+    blue: phase_light_sink
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 0s
+    initial_state:
+      brightness: 100%
+      red: 0%
+      green: 0%
+      blue: 100%
+  - platform: rgb
+    id: reply_light
+    name: "Reply light"
+    entity_category: config
+    red: phase_light_sink
+    green: phase_light_sink
+    blue: phase_light_sink
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 0s
+    initial_state:
+      brightness: 100%
+      red: 0%
+      green: 0%
+      blue: 100%
 
 i2s_audio:
   - id: i2s_mic # For microphone
@@ -264,13 +344,10 @@ media_player:
           condition:
             - switch.is_on: use_listen_light
           then:
-            - light.turn_on:
-                id: led
-                blue: 100%
-                red: 0%
-                green: 0%
-                brightness: 100%
-                effect: none
+            - script.execute:
+                id: show_phase_light
+                phase: 3
+                effect: "none"
       - if:
           condition:
             - microphone.is_capturing:
@@ -338,11 +415,9 @@ voice_assistant:
         condition:
           - switch.is_on: use_listen_light
         then:
-          - light.turn_on:
-              id: led
-              blue: 100%
-              red: 0%
-              green: 0%
+          - script.execute:
+              id: show_phase_light
+              phase: 1
               effect: "Slow Pulse"
     - lambda: id(voice_assistant_phase) = ${voice_assist_listening_phase_id};
     - text_sensor.template.publish:
@@ -357,11 +432,9 @@ voice_assistant:
         condition:
           - switch.is_on: use_listen_light
         then:
-          - light.turn_on:
-              id: led
-              blue: 100%
-              red: 0%
-              green: 0%
+          - script.execute:
+              id: show_phase_light
+              phase: 2
               effect: "Fast Pulse"
     - lambda: id(voice_assistant_phase) = ${voice_assist_thinking_phase_id};
     - script.execute: draw_display
@@ -381,13 +454,10 @@ voice_assistant:
         condition:
           - switch.is_on: use_listen_light
         then:
-          - light.turn_on:
-              id: led
-              blue: 100%
-              red: 0%
-              green: 0%
-              brightness: 100%
-              effect: none
+          - script.execute:
+              id: show_phase_light
+              phase: 3
+              effect: "none"
     - text_sensor.template.publish:
         id: text_response
         state: !lambda return x;
@@ -505,35 +575,40 @@ voice_assistant:
     - light.turn_off: led
 
 script:
+  # Shows the colour of a phase light (0 idle, 1 listening, 2 thinking, 3 reply) on the LED.
+  - id: show_phase_light
+    mode: restart
+    parameters:
+      phase: int
+      effect: string
+    then:
+      - lambda: |-
+          light::LightState *source = id(idle_light);
+          if (phase == 1) source = id(listening_light);
+          else if (phase == 2) source = id(thinking_light);
+          else if (phase == 3) source = id(reply_light);
+          const auto &values = source->remote_values;
+          auto call = id(led).make_call();
+          call.set_state(values.is_on());
+          if (values.is_on()) {
+            call.set_rgb(values.get_red(), values.get_green(), values.get_blue());
+            call.set_brightness(values.get_brightness());
+          }
+          call.set_effect(effect);
+          call.perform();
   - id: reset_led
     then:
       - if:
           condition:
-            - lambda: return id(wake_word_engine_location).current_option() == "On device";
             - switch.is_on: use_listen_light
+            - lambda: return id(idle_light).remote_values.is_on();
           then:
-            - light.turn_on:
-                id: led
-                red: 100%
-                green: 89%
-                blue: 71%
-                brightness: 30%
-                effect: none
+            - script.execute:
+                id: show_phase_light
+                phase: 0
+                effect: "none"
           else:
-            - if:
-                condition:
-                  - lambda: return id(wake_word_engine_location).current_option() != "On device";
-                  - switch.is_on: use_listen_light
-                then:
-                  - light.turn_on:
-                      id: led
-                      red: 0%
-                      green: 100%
-                      blue: 100%
-                      brightness: 30%
-                      effect: none
-                else:
-                  - light.turn_off: led
+            - light.turn_off: led
   - id: draw_display
     then:
       - if:

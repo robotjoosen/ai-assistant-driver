@@ -1,4 +1,4 @@
-// Package light exposes the voice device's light to the model as a tool.
+// Package light exposes the colours of the voice device's light to the model as a tool.
 package light
 
 import (
@@ -17,9 +17,9 @@ const (
 	hexColorSize = 6
 )
 
-// Controller changes the device's light.
+// Controller changes the device's light for one phase.
 type Controller interface {
-	SetLight(settings controller.LightSettings) error
+	SetLight(phase controller.LightPhase, settings controller.LightSettings) error
 }
 
 type tool struct {
@@ -37,14 +37,25 @@ func (t *tool) Name() string {
 }
 
 func (t *tool) Description() string {
-	return "Set the colour and brightness of the voice assistant device's light, or turn it on or off. " +
-		"The device resets the light to its idle colour after the next voice conversation."
+	return "Set the colour of the voice assistant device's light for one phase: idle (the resting " +
+		"colour, default), listening, thinking, or reply (while it speaks). The device keeps the " +
+		"colour. Listening and thinking pulse, so their brightness is fixed."
 }
 
 func (t *tool) Parameters() map[string]any {
+	phases := make([]any, 0, len(controller.LightPhases()))
+	for _, phase := range controller.LightPhases() {
+		phases = append(phases, string(phase))
+	}
+
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
+			"phase": map[string]any{
+				"type":        "string",
+				"description": "Which phase to set, idle if left out",
+				"enum":        phases,
+			},
 			"on": map[string]any{
 				"type":        "boolean",
 				"description": "true turns the light on, false turns it off. Setting a colour or brightness turns it on.",
@@ -63,6 +74,11 @@ func (t *tool) Parameters() map[string]any {
 
 func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
 	settings := controller.LightSettings{On: true}
+
+	phase, err := parsePhase(args["phase"])
+	if err != nil {
+		return "", err
+	}
 
 	on, hasOn := args["on"]
 	colorArg, hasColor := args["color"]
@@ -108,22 +124,41 @@ func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
 		settings.Brightness, percent = &brightness, int(value)
 	}
 
-	if err := t.controller.SetLight(settings); err != nil {
+	if err := t.controller.SetLight(phase, settings); err != nil {
 		return "", fmt.Errorf("setting light: %w", err)
 	}
 
+	name := string(phase) + " light"
+
 	switch {
 	case !settings.On:
-		return "light turned off", nil
+		return name + " turned off", nil
 	case hasColor && hasBrightness:
-		return fmt.Sprintf("light set to %s at %d%% brightness", hex, percent), nil
+		return fmt.Sprintf("%s set to %s at %d%% brightness", name, hex, percent), nil
 	case hasColor:
-		return "light set to " + hex, nil
+		return fmt.Sprintf("%s set to %s", name, hex), nil
 	case hasBrightness:
-		return fmt.Sprintf("light set to %d%% brightness", percent), nil
+		return fmt.Sprintf("%s set to %d%% brightness", name, percent), nil
 	default:
-		return "light turned on", nil
+		return name + " turned on", nil
 	}
+}
+
+// parsePhase reads the phase argument, idle when it is absent.
+func parsePhase(value any) (controller.LightPhase, error) {
+	if value == nil {
+		return controller.LightIdle, nil
+	}
+
+	name, _ := value.(string)
+
+	for _, phase := range controller.LightPhases() {
+		if string(phase) == name {
+			return phase, nil
+		}
+	}
+
+	return "", fmt.Errorf("phase must be one of %v", controller.LightPhases())
 }
 
 // parseColor reads #RRGGBB, with or without the hash, and returns the colour and its normalised text.

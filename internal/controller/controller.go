@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -81,8 +80,9 @@ type Config struct {
 	PlaybackTimeout time.Duration
 	// AnnounceQueueTimeout <= 0 means DefaultAnnounceQueueTimeout.
 	AnnounceQueueTimeout time.Duration
-	// LightKey returns the key of the device's light, or 0 while it is unknown.
-	LightKey func() uint32
+	// LightKey returns the key of the device light with the given entity name, or 0 while it
+	// is unknown.
+	LightKey func(name string) uint32
 	// ChunkedTTS speaks a voice reply sentence by sentence (experimental).
 	ChunkedTTS     bool
 	Conversational ConversationalConfig
@@ -115,11 +115,6 @@ type Controller struct {
 	volume       float32
 	muted        bool
 	playerKnown  bool
-	playerBusy   bool
-
-	lightMu  sync.Mutex
-	light    LightSettings
-	lightSet bool
 
 	pendingID     string
 	thinkingTimer *time.Timer
@@ -261,15 +256,6 @@ const mediaPlayerStateIdle = "MEDIA_PLAYER_STATE_IDLE"
 func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 	c.volume, c.muted, c.playerKnown = event.Volume, event.Muted, true
 
-	wasBusy := c.playerBusy
-	c.playerBusy = event.State != mediaPlayerStateIdle
-
-	defer func() {
-		if wasBusy && !c.playerBusy && c.phase == PhaseIdle && !c.announcing {
-			c.restoreLight()
-		}
-	}()
-
 	if c.ttsCleanup == nil {
 		return
 	}
@@ -403,52 +389,39 @@ type LightSettings struct {
 
 const maxColorChannel = 255
 
-// SetLight changes the device's light and remembers the setting. The firmware resets the light to
-// its idle colour whenever a conversation or playback ends, so the controller sets it again then.
-func (c *Controller) SetLight(settings LightSettings) error {
-	if err := c.sendLight(settings); err != nil {
-		return err
-	}
+// LightPhase is a state of the device that has its own light colour.
+type LightPhase string
 
-	c.rememberLight(settings)
+// The phases whose colour the device keeps. Idle is the resting colour; listening and thinking
+// pulse, which overrides their brightness; reply is shown while the device speaks.
+const (
+	LightIdle      LightPhase = "idle"
+	LightListening LightPhase = "listening"
+	LightThinking  LightPhase = "thinking"
+	LightReply     LightPhase = "reply"
+)
 
-	return nil
+// lightEntities maps each phase to the name of its light in the device firmware.
+var lightEntities = map[LightPhase]string{
+	LightIdle:      "Idle light",
+	LightListening: "Listening light",
+	LightThinking:  "Thinking light",
+	LightReply:     "Reply light",
 }
 
-// rememberLight keeps the colour and brightness of earlier settings the new one leaves open, so
-// "10 percent" after "red" restores to dim red.
-func (c *Controller) rememberLight(settings LightSettings) {
-	c.lightMu.Lock()
-	defer c.lightMu.Unlock()
-
-	if settings.Brightness == nil {
-		settings.Brightness = c.light.Brightness
-	}
-
-	if settings.Color == nil {
-		settings.Color = c.light.Color
-	}
-
-	c.light, c.lightSet = settings, true
+// LightPhases lists the phases that have a light, resting colour first.
+func LightPhases() []LightPhase {
+	return []LightPhase{LightIdle, LightListening, LightThinking, LightReply}
 }
 
-// restoreLight sets the light again to what was last asked for. It runs when the device reports
-// it is idle, which it does only after the firmware has reset the light.
-func (c *Controller) restoreLight() {
-	c.lightMu.Lock()
-	settings, set := c.light, c.lightSet
-	c.lightMu.Unlock()
-
-	if !set {
-		return
+// SetLight changes the colour of the light for one phase. The device keeps it across reboots and
+// shows it whenever it is in that phase.
+func (c *Controller) SetLight(phase LightPhase, settings LightSettings) error {
+	entity, ok := lightEntities[phase]
+	if !ok {
+		return fmt.Errorf("%w: unknown phase %q", ErrInvalidLight, phase)
 	}
 
-	if err := c.sendLight(settings); err != nil {
-		slog.Warn("restoring the light failed", "error", err)
-	}
-}
-
-func (c *Controller) sendLight(settings LightSettings) error {
 	payload := esphome.LightPayload{On: settings.On}
 
 	if settings.On {
@@ -476,10 +449,10 @@ func (c *Controller) sendLight(settings LightSettings) error {
 
 	var key uint32
 	if c.config.LightKey != nil {
-		key = c.config.LightKey()
+		key = c.config.LightKey(entity)
 	}
 
-	slog.Info("sending light setting", "on", settings.On)
+	slog.Info("setting light", "phase", phase, "on", settings.On)
 
 	return c.sendCommand(key, ErrNoLight, func(key uint32) esphome.Command {
 		payload.Key = key

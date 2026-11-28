@@ -3,19 +3,21 @@ package light
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 )
 
 type fakeController struct {
+	phase    controller.LightPhase
 	settings controller.LightSettings
 	called   bool
 	err      error
 }
 
-func (f *fakeController) SetLight(settings controller.LightSettings) error {
-	f.settings, f.called = settings, true
+func (f *fakeController) SetLight(phase controller.LightPhase, settings controller.LightSettings) error {
+	f.phase, f.settings, f.called = phase, settings, true
 
 	return f.err
 }
@@ -33,23 +35,23 @@ func TestTool_Execute(t *testing.T) {
 		{
 			name:       "colour_and_brightness",
 			args:       map[string]any{"color": "#FF8800", "brightness": float64(50)},
-			wantResult: "light set to #FF8800 at 50% brightness",
+			wantResult: "idle light set to #FF8800 at 50% brightness",
 			wantOn:     true, wantBright: f32(0.5), wantColor: &controller.RGB{R: 255, G: 136, B: 0},
 		},
 		{
 			name:       "colour_only_without_hash",
 			args:       map[string]any{"color": "00ff00"},
-			wantResult: "light set to #00FF00",
+			wantResult: "idle light set to #00FF00",
 			wantOn:     true, wantColor: &controller.RGB{G: 255},
 		},
 		{
 			name:       "brightness_only",
 			args:       map[string]any{"brightness": float64(10)},
-			wantResult: "light set to 10% brightness",
+			wantResult: "idle light set to 10% brightness",
 			wantOn:     true, wantBright: f32(0.1),
 		},
-		{name: "turn_on", args: map[string]any{"on": true}, wantResult: "light turned on", wantOn: true},
-		{name: "turn_off", args: map[string]any{"on": false}, wantResult: "light turned off"},
+		{name: "turn_on", args: map[string]any{"on": true}, wantResult: "idle light turned on", wantOn: true},
+		{name: "turn_off", args: map[string]any{"on": false}, wantResult: "idle light turned off"},
 		{name: "off_with_colour", args: map[string]any{"on": false, "color": "#FF0000"}, wantErr: true},
 		{name: "no_arguments", args: map[string]any{}, wantErr: true},
 		{name: "colour_name", args: map[string]any{"color": "orange"}, wantErr: true},
@@ -115,7 +117,7 @@ func TestTool_SchemaOffersAllControls(t *testing.T) {
 		t.Fatal("Parameters() has no properties")
 	}
 
-	for _, name := range []string{"on", "color", "brightness"} {
+	for _, name := range []string{"phase", "on", "color", "brightness"} {
 		if _, ok := props[name]; !ok {
 			t.Errorf("property %q missing", name)
 		}
@@ -144,4 +146,48 @@ func equalPtr[T comparable](a, b *T) bool {
 	}
 
 	return *a == *b
+}
+
+func TestTool_PhaseSelectsTheLight(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      map[string]any
+		wantPhase controller.LightPhase
+		wantErr   bool
+	}{
+		{"defaults_to_idle", map[string]any{"color": "#FF0000"}, controller.LightIdle, false},
+		{"thinking", map[string]any{"phase": "thinking", "color": "#FF0000"}, controller.LightThinking, false},
+		{"listening", map[string]any{"phase": "listening", "on": false}, controller.LightListening, false},
+		{"reply", map[string]any{"phase": "reply", "brightness": float64(40)}, controller.LightReply, false},
+		{"unknown_phase", map[string]any{"phase": "dancing", "color": "#FF0000"}, "", true},
+		{"phase_not_text", map[string]any{"phase": float64(1), "color": "#FF0000"}, "", true},
+		{"phase_alone_changes_nothing", map[string]any{"phase": "idle"}, "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeController{}
+
+			result, err := NewTool(fake).Execute(context.Background(), tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Execute() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if tt.wantErr {
+				if fake.called {
+					t.Error("a rejected call must not reach the controller")
+				}
+
+				return
+			}
+
+			if fake.phase != tt.wantPhase {
+				t.Errorf("phase = %q, want %q", fake.phase, tt.wantPhase)
+			}
+
+			if !strings.HasPrefix(result, string(tt.wantPhase)+" light ") {
+				t.Errorf("result = %q, want it to name the %s light", result, tt.wantPhase)
+			}
+		})
+	}
 }

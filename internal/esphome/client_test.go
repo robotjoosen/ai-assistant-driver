@@ -2,6 +2,8 @@ package esphome
 
 import (
 	"testing"
+
+	"github.com/mycontroller-org/esphome_api/pkg/api"
 )
 
 func TestVoiceAssistantPhase_String(t *testing.T) {
@@ -123,17 +125,32 @@ func TestBuildLightRequest(t *testing.T) {
 		t.Errorf("rgb = %v %v/%v/%v, want 1/0.5/0", on.HasRgb, on.Red, on.Green, on.Blue)
 	}
 
-	if !on.HasEffect || on.Effect != "None" {
-		t.Errorf("effect = %v/%q, want None so a firmware pulse stops", on.HasEffect, on.Effect)
-	}
-
 	plainOn := buildLightRequest(LightPayload{Key: 9, On: true})
 	if plainOn.HasBrightness || plainOn.HasRgb {
 		t.Error("turning on without settings must leave brightness and colour alone")
 	}
 
 	off := buildLightRequest(LightPayload{Key: 9})
-	if !off.HasState || off.State || off.HasEffect {
-		t.Errorf("off = has %v state %v effect %v, want an explicit off and no effect", off.HasState, off.State, off.HasEffect)
+	if !off.HasState || off.State || off.HasBrightness || off.HasRgb {
+		t.Errorf("off = has %v state %v, want an explicit off alone", off.HasState, off.State)
+	}
+}
+
+func TestClient_LightKeyByName(t *testing.T) {
+	c := &Client{lightKeys: make(map[string]uint32)}
+
+	c.handleListEntitiesLight(&api.ListEntitiesLightResponse{Key: 11, Name: "Idle light"})
+	c.handleListEntitiesLight(&api.ListEntitiesLightResponse{Key: 12, Name: "Thinking light"})
+
+	if got := c.LightKey("Idle light"); got != 11 {
+		t.Errorf("LightKey(Idle light) = %d, want 11", got)
+	}
+
+	if got := c.LightKey("Thinking light"); got != 12 {
+		t.Errorf("LightKey(Thinking light) = %d, want 12", got)
+	}
+
+	if got := c.LightKey("Missing light"); got != 0 {
+		t.Errorf("LightKey(Missing light) = %d, want 0 for an unknown light", got)
 	}
 }

@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -162,8 +163,19 @@ func (s *Server) handleLights(w http.ResponseWriter, r *http.Request) {
 		settings.Color = &controller.RGB{R: req.Color.R, G: req.Color.G, B: req.Color.B}
 	}
 
-	if err := ctrl.SetLight(settings); err != nil {
-		writeProblem(w, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Light control failed: %v", err))
+	phase := controller.LightPhase(req.Phase)
+	if phase == "" {
+		phase = controller.LightIdle
+	}
+
+	if err := ctrl.SetLight(phase, settings); err != nil {
+		status, title := http.StatusInternalServerError, "Internal Server Error"
+		if errors.Is(err, controller.ErrInvalidLight) {
+			status, title = http.StatusBadRequest, "Bad Request"
+		}
+
+		writeProblem(w, status, title, fmt.Sprintf("Light control failed: %v", err))
+
 		return
 	}
 

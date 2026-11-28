@@ -351,12 +351,13 @@ Tool availability per channel:
   to both.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
   firmware); `get_volume` reports the volume and mute state the device last sent. Both fail with
-  an error when the device has not sent its media player state yet. `set_light` takes `color`
-  (`#RRGGBB`), `brightness` (0 to 100) and `on`. The sample firmware drives its single status LED
-  itself and resets it to the idle colour whenever a conversation or playback ends, so the daemon
-  sets the last requested light again when the device reports it is idle. That memory lives in
-  the daemon: it is lost on a restart, and a device error (the firmware resets 2 s later) is not
-  covered. Listening, thinking and reply colours stay the firmware's.
+  an error when the device has not sent its media player state yet. `set_light` takes `phase`
+  (`idle` by default, or `listening`, `thinking`, `reply`), `color` (`#RRGGBB`), `brightness` (0 to 100) and `on`. The sample firmware keeps one virtual light per
+  phase (Idle light, Listening light, Thinking light, Reply light) and shows the matching one on
+  its status LED. ESPHome stores their state in flash, so a colour survives device reboots and
+  daemon restarts. Listening and thinking pulse, so their brightness is fixed; the error and timer
+  colours stay in the firmware. The daemon finds the lights by those entity names, so renaming one
+  in the firmware breaks the tool. Changing the firmware means flashing it again (OTA works).
 
 ## Voice device button
 

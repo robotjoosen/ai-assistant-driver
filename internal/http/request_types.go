@@ -7,6 +7,7 @@ type TTSRequest struct {
 
 type LightRequest struct {
 	Action     string    `json:"action"`
+	Phase      string    `json:"phase"`
 	Brightness int       `json:"brightness"`
 	Color      ColorJSON `json:"color"`
 }

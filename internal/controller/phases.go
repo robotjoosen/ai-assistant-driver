@@ -29,7 +29,6 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 			return
 		}
 		c.handleIdleOrError()
-		c.restoreLight()
 	case esphome.VoiceAssistantPhaseError:
 		c.handleIdleOrError()
 	case esphome.VoiceAssistantPhaseStopped:

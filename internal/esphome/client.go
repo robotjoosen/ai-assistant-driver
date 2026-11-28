@@ -97,7 +97,7 @@ type Client struct {
 	stopChannel          chan struct{}
 	binarySensorEntities map[uint32]string
 	mediaPlayerKey       uint32
-	lightKey             uint32
+	lightKeys            map[string]uint32
 	buttonLastState      map[uint32]bool
 	reconnectConfig      ReconnectConfig
 	ctx                  context.Context
@@ -120,6 +120,7 @@ func NewClient(address string, reconnectConfig ...ReconnectConfig) *Client {
 		commandChannel:       make(chan Command, 10),
 		stopChannel:          make(chan struct{}),
 		binarySensorEntities: make(map[uint32]string),
+		lightKeys:            make(map[string]uint32),
 		buttonLastState:      make(map[uint32]bool),
 		reconnectConfig:      cfg,
 		ctx:                  ctx,
@@ -366,12 +367,10 @@ func (c *Client) handleListEntitiesMediaPlayer(resp *api.ListEntitiesMediaPlayer
 	c.mu.Unlock()
 }
 
-// handleListEntitiesLight remembers the light's key.
-// shortcut: one light, the last one listed wins; upgrade when a device has several.
 func (c *Client) handleListEntitiesLight(resp *api.ListEntitiesLightResponse) {
 	slog.Debug("listed light entity", "key", resp.Key, "name", resp.Name)
 	c.mu.Lock()
-	c.lightKey = resp.Key
+	c.lightKeys[resp.Name] = resp.Key
 	c.mu.Unlock()
 }
 
@@ -482,12 +481,12 @@ func (c *Client) MediaPlayerKey() uint32 {
 	return c.mediaPlayerKey
 }
 
-// LightKey returns the key of the device's light, or 0 before it was listed.
-func (c *Client) LightKey() uint32 {
+// LightKey returns the key of the light with the given entity name, or 0 before it was listed.
+func (c *Client) LightKey(name string) uint32 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.lightKey
+	return c.lightKeys[name]
 }
 
 func (c *Client) handleCommands() {
@@ -563,15 +562,12 @@ func (c *Client) processCommand(cmd Command) {
 	}
 }
 
-// buildLightRequest turns on with the given brightness and colour, or off. Turning on also clears
-// any running effect, since the firmware pulses the light while it listens.
+// buildLightRequest turns a light on with the given brightness and colour, or off.
 func buildLightRequest(payload LightPayload) *api.LightCommandRequest {
 	req := &api.LightCommandRequest{Key: payload.Key, HasState: true, State: payload.On}
 	if !payload.On {
 		return req
 	}
-
-	req.HasEffect, req.Effect = true, "None"
 
 	if payload.HasBrightness {
 		req.HasBrightness, req.Brightness = true, payload.Brightness
