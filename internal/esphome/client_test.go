@@ -79,3 +79,27 @@ func TestBuildPlayMediaRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildPlayMediaRequest_Enqueue(t *testing.T) {
+	plain, err := buildPlayMediaRequest(PlayMediaPayload{Key: 42, URL: "http://h/a.wav"})
+	if err != nil {
+		t.Fatalf("buildPlayMediaRequest() error = %v", err)
+	}
+
+	if plain.HasCommand {
+		t.Error("a plain play must not carry a command")
+	}
+
+	queued, err := buildPlayMediaRequest(PlayMediaPayload{Key: 42, URL: "http://h/a.wav", Enqueue: true})
+	if err != nil {
+		t.Fatalf("buildPlayMediaRequest() error = %v", err)
+	}
+
+	if !queued.HasCommand || queued.Command != mediaPlayerCommandEnqueue {
+		t.Errorf("command = %v/%v, want enqueue", queued.HasCommand, queued.Command)
+	}
+
+	if !queued.HasMediaUrl || !queued.Announcement {
+		t.Error("an enqueued play must still carry the URL and the announcement flag")
+	}
+}

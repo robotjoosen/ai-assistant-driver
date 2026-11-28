@@ -105,6 +105,7 @@ func (c *Controller) handleListeningStart() {
 
 	// A new listening phase means the previous reply's playback is over.
 	c.stopPlaybackTimer()
+	c.endChunks()
 	if c.ttsCleanup != nil {
 		c.ttsCleanup()
 		c.ttsCleanup = nil
@@ -300,6 +301,7 @@ func (c *Controller) handlePlaybackTimeout() {
 	c.ttsCleanup()
 	c.ttsCleanup = nil
 	c.playbackSeen = false
+	c.endChunks()
 
 	if c.announcing {
 		c.announcing = false
@@ -335,7 +337,15 @@ func (c *Controller) handleReplyStart() {
 	slog.Info("reply phase started")
 
 	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, c.config.WAVServer, c.commands, c.config.Conversational.StoragePath)
-	cleanup, err := replyPhase.Run(context.Background(), c.llmResponse)
+
+	// With chunking, only the first piece is synthesized before the device starts playing.
+	spoken := c.llmResponse
+	chunks := c.replyChunks()
+	if chunks != nil {
+		spoken = chunks[0]
+	}
+
+	cleanup, err := replyPhase.RunSpoken(context.Background(), c.llmResponse, spoken)
 	if err != nil {
 		slog.Error("reply phase failed", "error", err)
 		c.sendError(ErrorEvent{
@@ -353,6 +363,11 @@ func (c *Controller) handleReplyStart() {
 	c.ttsCleanup = cleanup
 	c.playbackSeen = false
 	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
+
+	if chunks != nil {
+		c.startChunks(chunks[1:])
+	}
+
 	slog.Info("reply phase completed")
 }
 

@@ -67,11 +67,17 @@ func SynthesizeToURL(
 }
 
 func (p *ReplyPhase) Run(ctx context.Context, response string) (func(), error) {
-	slog.Info("reply phase: synthesizing text", "text_length", len(response))
+	return p.RunSpoken(ctx, response, response)
+}
+
+// RunSpoken is Run for a reply of which only a part, spoken, is synthesized now. The
+// device shows the whole response.
+func (p *ReplyPhase) RunSpoken(ctx context.Context, response, spoken string) (func(), error) {
+	slog.Info("reply phase: synthesizing text", "text_length", len(spoken))
 
 	p.commands <- esphome.Command{Type: esphome.CommandTTSStart, Payload: esphome.TTSEndPayload{Text: response}}
 
-	audioURL, cleanup, err := SynthesizeToURL(ctx, p.synthesizer, p.server, p.storagePath, response)
+	audioURL, cleanup, err := SynthesizeToURL(ctx, p.synthesizer, p.server, p.storagePath, spoken)
 	if err != nil {
 		slog.Error("reply phase: failed to synthesize", "error", err)
 		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}

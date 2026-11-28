@@ -74,7 +74,9 @@ type Config struct {
 	PlaybackTimeout time.Duration
 	// AnnounceQueueTimeout <= 0 means DefaultAnnounceQueueTimeout.
 	AnnounceQueueTimeout time.Duration
-	Conversational       ConversationalConfig
+	// ChunkedTTS speaks a voice reply sentence by sentence (experimental).
+	ChunkedTTS     bool
+	Conversational ConversationalConfig
 }
 
 type ConversationalConfig struct {
@@ -98,6 +100,16 @@ type Controller struct {
 	thinkingTimer *time.Timer
 	// playbackTimer ends the voice session if the media player never reports idle.
 	playbackTimer *time.Timer
+
+	// Chunked reply state (see chunks.go). chunkCancel is non-nil while the rest of a
+	// chunked reply is being synthesized or still has to be played; chunkToken tells a
+	// stale result from a current one; chunksDone is set once the last piece was queued;
+	// playerIdle is whether the media player last reported idle.
+	chunkCancel  context.CancelFunc
+	chunkResults chan chunkResult
+	chunkToken   uint64
+	chunksDone   bool
+	playerIdle   bool
 	// replies carries Deliver's replies to Run, keeping all state on one goroutine.
 	replies chan agent.Reply
 	// announceRequests carries Speak's texts to Run; pendingAnnouncements and announceTimer
@@ -143,6 +155,7 @@ func New(
 	return &Controller{
 		config:               cfg,
 		replies:              make(chan agent.Reply, 1),
+		chunkResults:         make(chan chunkResult, 8),
 		announceRequests:     make(chan string, announceRequestBuffer),
 		phase:                PhaseIdle,
 		voiceAssistantEvents: voiceAssistantEvents,
@@ -177,6 +190,7 @@ func (c *Controller) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			c.endChunks()
 			c.stopPlaybackTimer()
 			if c.announceTimer != nil {
 				c.announceTimer.Stop()
@@ -194,6 +208,8 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleMediaPlayerEvent(mediaPlayer)
 		case reply := <-c.replies:
 			c.handleReply(reply)
+		case res := <-c.chunkResults:
+			c.handleChunk(res)
 		case <-c.thinkingTimeout():
 			c.handleThinkingTimeout()
 		case <-c.playbackTimeout():
@@ -215,9 +231,12 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 
 	if event.State != "MEDIA_PLAYER_STATE_IDLE" {
 		c.playbackSeen = true
+		c.playerIdle = false
 
 		return
 	}
+
+	c.playerIdle = true
 
 	if !c.playbackSeen {
 		slog.Debug("ignoring media player idle before playback started")
@@ -225,11 +244,26 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 		return
 	}
 
+	// The device ran dry before the rest of a chunked reply was ready: wait for it.
+	if c.chunking() && !c.chunksDone {
+		slog.Info("media player idle while more of the reply is coming")
+		c.playbackSeen = false
+
+		return
+	}
+
+	c.finishPlayback()
+}
+
+// finishPlayback ends the playback of the reply or announcement in flight: it removes the
+// served files and, for a voice reply, tells the device the session is over.
+func (c *Controller) finishPlayback() {
 	slog.Info("media player idle, cleaning up TTS file")
 	c.stopPlaybackTimer()
 	c.ttsCleanup()
 	c.ttsCleanup = nil
 	c.playbackSeen = false
+	c.endChunks()
 
 	// An announcement never started a voice session, so there is none to end.
 	if c.announcing {

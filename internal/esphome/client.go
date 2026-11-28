@@ -550,14 +550,24 @@ func buildPlayMediaRequest(payload PlayMediaPayload) (*api.MediaPlayerCommandReq
 		return nil, errors.New("media url is empty")
 	}
 
-	return &api.MediaPlayerCommandRequest{
+	req := &api.MediaPlayerCommandRequest{
 		Key:             payload.Key,
 		HasMediaUrl:     true,
 		MediaUrl:        payload.URL,
 		HasAnnouncement: true,
 		Announcement:    true,
-	}, nil
+	}
+
+	if payload.Enqueue {
+		req.HasCommand = true
+		req.Command = mediaPlayerCommandEnqueue
+	}
+
+	return req, nil
 }
+
+// mediaPlayerCommandEnqueue is MEDIA_PLAYER_COMMAND_ENQUEUE in the ESPHome API.
+const mediaPlayerCommandEnqueue = api.MediaPlayerCommand(8)
 
 func (c *Client) sendPlayMedia(payload PlayMediaPayload) {
 	req, err := buildPlayMediaRequest(payload)

@@ -46,6 +46,9 @@ type VolumeSetPayload struct {
 type PlayMediaPayload struct {
 	Key uint32
 	URL string
+	// Enqueue adds URL to the end of the announcement playlist instead of replacing
+	// what is playing.
+	Enqueue bool
 }
 
 func containsLower(s, substr string) bool {

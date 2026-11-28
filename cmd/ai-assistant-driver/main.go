@@ -116,6 +116,7 @@ func main() {
 			ReplyTimeout:         cfg.Agent.VoiceReplyTimeout,
 			PlaybackTimeout:      cfg.Agent.VoicePlaybackTimeout,
 			AnnounceQueueTimeout: cfg.Agent.SpeakQueueTimeout,
+			ChunkedTTS:           cfg.Conversational.TTSChunked,
 			Conversational: controller.ConversationalConfig{
 				StoragePath: cfg.Conversational.StoragePath,
 			},

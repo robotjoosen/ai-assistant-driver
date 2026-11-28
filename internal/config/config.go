@@ -65,6 +65,10 @@ type ConversationalConfig struct {
 
 	HTTPHost string `env:"TTS_HTTP_HOST"`
 	HTTPPort int    `env:"TTS_HTTP_PORT"`
+
+	// TTSChunked is experimental: it speaks a voice reply sentence by sentence, so the
+	// first sentence plays while the rest is still being synthesized.
+	TTSChunked bool `env:"TTS_CHUNKED"`
 }
 
 type VadConfig struct {
