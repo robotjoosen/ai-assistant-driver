@@ -20,8 +20,6 @@ import (
 
 var testAudio = tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}
 
-// listeningController returns a controller in the listening phase whose transcriber
-// hears text and detects silence on the first audio chunk.
 func listeningController(t *testing.T, text string, inbox *fakeInbox) (*Controller, chan esphome.Command) {
 	t.Helper()
 
@@ -130,7 +128,6 @@ func TestController_EmptyTranscriptDoesNotUseInbox(t *testing.T) {
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
 	}
-	// The device waits for the run to end after STT-end; without it, it stays stuck.
 	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
 		t.Error("no CommandVoiceAssistantEnd emitted for an empty transcript")
 	}
@@ -267,8 +264,6 @@ waitForEnd:
 		}
 	}
 
-	// The reply buffer holds one reply, so the second Deliver only returns once
-	// Run has taken the first: after Run stops, the late reply was handled.
 	late := agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "too late"}
 	for range 2 {
 		if err := c.Deliver(ctx, late); err != nil {
@@ -286,8 +281,6 @@ waitForEnd:
 	}
 }
 
-// spokenReplyController returns a controller that has just spoken a reply, so the
-// device is playing it and the playback timer runs.
 func spokenReplyController(t *testing.T, playbackTimeout time.Duration) (*Controller, chan esphome.Command, *fakeWAVServer) {
 	t.Helper()
 
@@ -305,7 +298,6 @@ func spokenReplyController(t *testing.T, playbackTimeout time.Duration) (*Contro
 	return c, commands, wavServer
 }
 
-// runController runs c until the returned stop func is called, which waits for Run to return.
 func runController(c *Controller) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -320,7 +312,6 @@ func runController(c *Controller) (stop func()) {
 	}
 }
 
-// waitForEnd reads commands until a CommandVoiceAssistantEnd arrives or the test deadline passes.
 func waitForEnd(t *testing.T, commands <-chan esphome.Command) {
 	t.Helper()
 
@@ -337,7 +328,6 @@ func waitForEnd(t *testing.T, commands <-chan esphome.Command) {
 	}
 }
 
-// requireNoEnd fails if a CommandVoiceAssistantEnd shows up on commands within quiet.
 func requireNoEnd(t *testing.T, commands <-chan esphome.Command, quiet time.Duration) {
 	t.Helper()
 
@@ -521,7 +511,6 @@ func TestController_ErrorEventWhileThinkingReturnsToIdle(t *testing.T) {
 	}
 }
 
-// syncBuffer lets a test read captured log output while other goroutines may still write.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -541,7 +530,6 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// captureLogs routes the default slog logger into a buffer until the test ends.
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 
@@ -553,7 +541,6 @@ func captureLogs(t *testing.T) *syncBuffer {
 	return buf
 }
 
-// logLines returns the captured log records whose message is msg.
 func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	t.Helper()
 
@@ -574,7 +561,6 @@ func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	return lines
 }
 
-// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
 func requireNonNegativeInt(t *testing.T, record map[string]any, key string) {
 	t.Helper()
 
@@ -633,8 +619,6 @@ func TestController_NoVoiceTimingWithoutSpokenReply(t *testing.T) {
 	}
 }
 
-// The device asks to stop (IO0 pressed while it listens) and then waits for the run to end,
-// so the controller must end the session and close the speech-to-text connection.
 func TestController_StopRequestWhileListeningEndsSession(t *testing.T) {
 	inbox := &fakeInbox{}
 	c, commands := listeningController(t, "hello", inbox)

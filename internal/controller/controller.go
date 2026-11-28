@@ -84,36 +84,24 @@ type ConversationalConfig struct {
 }
 
 type Controller struct {
-	config      Config
-	phase       Phase
-	transcript  string
-	llmResponse string
-	ttsCleanup  func()
-	// announcing is true while ttsCleanup belongs to an announcement, not to a voice reply.
-	announcing bool
-	// playbackSeen is true once the media player reported a non-idle state for the pending
-	// playback; an idle report before that is a leading one (volume or mute) and is ignored.
+	config       Config
+	phase        Phase
+	transcript   string
+	llmResponse  string
+	ttsCleanup   func()
+	announcing   bool
 	playbackSeen bool
 
-	// pendingID is the id of the voice message awaiting its reply, set while thinking.
 	pendingID     string
 	thinkingTimer *time.Timer
-	// playbackTimer ends the voice session if the media player never reports idle.
 	playbackTimer *time.Timer
 
-	// Chunked reply state (see chunks.go). chunkCancel is non-nil while the rest of a
-	// chunked reply is being synthesized or still has to be played; chunkToken tells a
-	// stale result from a current one; chunksDone is set once the last piece was queued;
-	// playerIdle is whether the media player last reported idle.
-	chunkCancel  context.CancelFunc
-	chunkResults chan chunkResult
-	chunkToken   uint64
-	chunksDone   bool
-	playerIdle   bool
-	// replies carries Deliver's replies to Run, keeping all state on one goroutine.
-	replies chan agent.Reply
-	// announceRequests carries Speak's texts to Run; pendingAnnouncements and announceTimer
-	// (for the oldest one) are owned by Run.
+	chunkCancel          context.CancelFunc
+	chunkResults         chan chunkResult
+	chunkToken           uint64
+	chunksDone           bool
+	playerIdle           bool
+	replies              chan agent.Reply
 	announceRequests     chan string
 	pendingAnnouncements []announcement
 	announceTimer        *time.Timer
@@ -126,7 +114,6 @@ type Controller struct {
 
 	getMediaPlayerKey func() uint32
 
-	// Timestamps of the turn in flight, logged as "voice timing" once the reply is spoken.
 	speechEndedAt   time.Time
 	sttMs           time.Duration
 	inboxPutAt      time.Time
@@ -244,7 +231,6 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 		return
 	}
 
-	// The device ran dry before the rest of a chunked reply was ready: wait for it.
 	if c.chunking() && !c.chunksDone {
 		slog.Info("media player idle while more of the reply is coming")
 		c.playbackSeen = false
@@ -255,8 +241,6 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 	c.finishPlayback()
 }
 
-// finishPlayback ends the playback of the reply or announcement in flight: it removes the
-// served files and, for a voice reply, tells the device the session is over.
 func (c *Controller) finishPlayback() {
 	slog.Info("media player idle, cleaning up TTS file")
 	c.stopPlaybackTimer()
@@ -265,7 +249,6 @@ func (c *Controller) finishPlayback() {
 	c.playbackSeen = false
 	c.endChunks()
 
-	// An announcement never started a voice session, so there is none to end.
 	if c.announcing {
 		c.announcing = false
 

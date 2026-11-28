@@ -9,12 +9,8 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
 )
 
-// minChunkChars is the shortest piece of a reply that is spoken as its own file, so the
-// device is not fed many tiny files with a gap after each.
 const minChunkChars = 60
 
-// chunkResult is one synthesized piece of a chunked reply, sent from the synthesis
-// goroutine to Run.
 type chunkResult struct {
 	token   uint64
 	url     string
@@ -23,8 +19,6 @@ type chunkResult struct {
 	last    bool
 }
 
-// replyChunks returns the pieces to speak one after another, or nil when the reply is
-// spoken as one file (chunking off, or a reply too short to split).
 func (c *Controller) replyChunks() []string {
 	if !c.config.ChunkedTTS {
 		return nil
@@ -38,14 +32,10 @@ func (c *Controller) replyChunks() []string {
 	return chunks
 }
 
-// chunking reports whether the rest of a chunked reply is still being synthesized or queued.
 func (c *Controller) chunking() bool {
 	return c.chunkCancel != nil
 }
 
-// startChunks synthesizes texts in the background; each result comes back through
-// chunkResults and is queued on the device by handleChunk. The first piece was already
-// handed over with the TTS-end command.
 func (c *Controller) startChunks(texts []string) {
 	c.endChunks()
 
@@ -81,8 +71,6 @@ func (c *Controller) synthesizeChunks(ctx context.Context, token uint64, texts [
 	}
 }
 
-// endChunks forgets the chunked reply in flight. Results already on their way carry the
-// old token and are discarded by handleChunk.
 func (c *Controller) endChunks() {
 	if c.chunkCancel != nil {
 		c.chunkCancel()
@@ -94,8 +82,6 @@ func (c *Controller) endChunks() {
 	c.playerIdle = false
 }
 
-// handleChunk queues a synthesized piece on the device: behind the one playing, or as a new
-// playback when the device already ran dry.
 func (c *Controller) handleChunk(res chunkResult) {
 	if res.token != c.chunkToken || !c.chunking() {
 		if res.cleanup != nil {

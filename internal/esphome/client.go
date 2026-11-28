@@ -40,8 +40,7 @@ const (
 	VoiceAssistantPhaseError
 	VoiceAssistantPhaseMuted
 	VoiceAssistantPhaseNotReady
-	// VoiceAssistantPhaseStopped is the device asking to stop the run (the owner pressed
-	// the button, or the device gave up). The device then waits for the run to end.
+	// VoiceAssistantPhaseStopped is the device asking to stop the run.
 	VoiceAssistantPhaseStopped
 )
 
@@ -148,9 +147,6 @@ func (c *Client) Connect(ctx context.Context) error {
 		esphomeClient.Close()
 		return err
 	}
-
-	// Login is deprecated in ESPHome 2026.1.0+ (password authentication no longer supported)
-	// Skip login - ESPHome now uses noise encryption instead
 
 	if err := esphomeClient.ListEntities(); err != nil {
 		esphomeClient.Close()
@@ -541,7 +537,6 @@ func (c *Client) processCommand(cmd Command) {
 	}
 }
 
-// buildPlayMediaRequest builds the announcement request for the media player.
 func buildPlayMediaRequest(payload PlayMediaPayload) (*api.MediaPlayerCommandRequest, error) {
 	if payload.Key == 0 {
 		return nil, errors.New("media player key is 0")
@@ -584,7 +579,6 @@ func (c *Client) sendPlayMedia(payload PlayMediaPayload) {
 	slog.Info("play media announcement sent", "key", payload.Key, "host", urlHost(payload.URL))
 }
 
-// urlHost returns only the host of rawURL so logs never carry paths or tokens.
 func urlHost(rawURL string) string {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {

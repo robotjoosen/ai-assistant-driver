@@ -124,7 +124,6 @@ func TestThinkingPhase_ToolErrorIsPassedToModel(t *testing.T) {
 	}
 }
 
-// syncBuffer lets a test read captured log output while other goroutines may still write.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -144,7 +143,6 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// captureLogs routes the default slog logger into a buffer until the test ends.
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 
@@ -156,7 +154,6 @@ func captureLogs(t *testing.T) *syncBuffer {
 	return buf
 }
 
-// logLines returns the captured log records whose message is msg.
 func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	t.Helper()
 
@@ -177,7 +174,6 @@ func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	return lines
 }
 
-// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
 func requireNonNegativeInt(t *testing.T, record map[string]any, key string) float64 {
 	t.Helper()
 

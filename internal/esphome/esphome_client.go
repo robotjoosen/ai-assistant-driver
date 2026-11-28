@@ -81,8 +81,6 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 	}
 }
 
-// newDialer returns a dialer with TCP keepalive so a device that vanishes without
-// closing the socket (reboot, power loss) surfaces as a read error in about 25 s.
 func newDialer() *net.Dialer {
 	return &net.Dialer{
 		Timeout: 10 * time.Second,
@@ -239,7 +237,6 @@ func getMessageForTypeID(typeID uint64) proto.Message {
 	case msgListEntitiesRequest:
 		return &api.ListEntitiesRequest{}
 	case msgListEntitiesResponse:
-		// ListEntities returns multiple response types - use a placeholder
 		return &api.ListEntitiesDoneResponse{}
 	case msgSubscribeStatesRequest:
 		return &api.SubscribeStatesRequest{}

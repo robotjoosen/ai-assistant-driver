@@ -36,8 +36,6 @@ func (e *ToolExecutor) ExecuteAll(ctx context.Context, calls []ToolCall) []ToolR
 
 	results := make([]ToolResult, len(calls))
 
-	// The calls of one model turn are independent, so the batch takes as long as
-	// its slowest tool. Each goroutine writes only its own slot.
 	var wg sync.WaitGroup
 	for i, call := range calls {
 		wg.Add(1)
@@ -89,8 +87,7 @@ func (e *ToolExecutor) Execute(ctx context.Context, call ToolCall) ToolResult {
 	}
 }
 
-// GetTools returns the tools sorted by name. A stable order keeps the request prefix
-// identical between calls so the model server can reuse its prompt cache.
+// GetTools returns the tools sorted by name.
 func (e *ToolExecutor) GetTools() []Tool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()

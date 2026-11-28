@@ -11,14 +11,8 @@ import (
 	"strings"
 )
 
-// speakUsage is printed locally for a malformed /speak command.
 const speakUsage = "usage: /speak on|off"
 
-// parseSpeakCommand recognises the /speak command. A line of exactly two words,
-// "/speak on" or "/speak off" (any case), is the command and yields its frame.
-// A lone "/speak" or "/speak <other word>" is a malformed command: isSpeak is
-// true and frame nil, so the caller prints the usage. Any longer line, even one
-// starting with /speak, is an ordinary message.
 func parseSpeakCommand(line string) (frame *Frame, isSpeak bool) {
 	fields := strings.Fields(strings.ToLower(line))
 	if len(fields) == 0 || len(fields) > 2 || fields[0] != "/speak" {
@@ -31,11 +25,8 @@ func parseSpeakCommand(line string) (frame *Frame, isSpeak bool) {
 	return nil, true
 }
 
-// RunClient connects to the daemon's socket, sends each non-blank line of in as
-// a message and prints what comes back to out. A "/speak on|off" line toggles
-// spoken replies for the session instead of being sent as a message; speak
-// starts the session with them on. out must tolerate concurrent single-line
-// writes (os.Stdout and io.Pipe do). It returns nil when in ends or ctx is done.
+// RunClient sends each non-blank line of in to the daemon and prints replies to out; a
+// "/speak on|off" line toggles spoken replies. out must tolerate concurrent single-line writes.
 func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writer, speak bool) error {
 	var dialer net.Dialer
 
@@ -77,7 +68,7 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 			case <-ctx.Done():
 				return nil
 			case err := <-serverDone:
-				serverDone <- err // re-arm for the wait below
+				serverDone <- err
 
 				return errors.New("daemon closed the connection")
 			case line, ok := <-lines:
@@ -109,7 +100,6 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 		}
 	}()
 
-	// Closing the connection ends printFrames, so no write to out outlives this call.
 	closeErr := conn.Close()
 	<-serverDone
 
@@ -123,7 +113,6 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 	return nil
 }
 
-// printFrames renders frames from r on out until r ends.
 func printFrames(r io.Reader, out io.Writer) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineBytes)

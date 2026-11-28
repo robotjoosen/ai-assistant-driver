@@ -112,8 +112,6 @@ func (s *WyomingSynthesizer) audio(pcm []byte, rate, widthBytes, channels int) A
 	return Audio{PCM: pcm, SampleRate: sampleRate, BitDepth: bitDepth, Channels: channelCount}
 }
 
-// formatOrDefault converts a Wyoming audio format to a bit depth and fills in
-// Piper's usual 22050 Hz, 16-bit, mono for any value the server did not send.
 func formatOrDefault(rate, widthBytes, channels int) (sampleRate, bitDepth, channelCount int) {
 	sampleRate, bitDepth, channelCount = rate, widthBytes*8, channels
 	if sampleRate == 0 {

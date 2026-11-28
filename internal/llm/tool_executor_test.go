@@ -28,7 +28,6 @@ func TestToolExecutor_GetToolsIsSortedByName(t *testing.T) {
 		executor.Register(fakeTool{name: name})
 	}
 
-	// Map iteration is random, so repeat to catch an unsorted result.
 	for range 20 {
 		var names []string
 		for _, tool := range executor.GetTools() {
@@ -44,7 +43,6 @@ func TestToolExecutor_GetToolsIsSortedByName(t *testing.T) {
 func TestToolExecutor_ExecuteAllRunsConcurrentlyAndKeepsOrder(t *testing.T) {
 	executor := NewToolExecutor()
 
-	// Each tool waits until both have started, so sequential execution would deadlock.
 	var started sync.WaitGroup
 	started.Add(2)
 

@@ -153,8 +153,6 @@ func (d *Detector) ProcessAudio(audioData []byte) (isSpeaking bool, silenceEnded
 	return true, false
 }
 
-// waitForSpeech confirms speech after minSpeechFrames consecutive loud frames and
-// gives up after maxWaitFrames so a silent user cannot hold the session open.
 func (d *Detector) waitForSpeech(isLoud bool) (isSpeaking bool, silenceEnded bool) {
 	d.waitFrames++
 

@@ -15,8 +15,7 @@ type ServerConfig struct {
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
 	URL     string            `json:"url"`
-	// Voice opts the server in for the voice channel. Off by default: anything
-	// the microphone hears must not trigger a tool unless the owner allows it.
+	// Voice opts the server in for the voice channel; it is off by default.
 	Voice bool `json:"voice"`
 }
 

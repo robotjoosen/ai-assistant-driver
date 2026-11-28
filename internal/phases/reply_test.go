@@ -31,8 +31,6 @@ func (f *fakeWAVServer) ServeWAV(filePath string) (string, func(), error) {
 }
 
 func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
-	// 2400 samples at 24 kHz is 100 ms; EncodeWAV resamples to 16 kHz, giving 1600
-	// samples. Assuming 22050 Hz would give about 1742 samples instead.
 	synthesizer := fakeSynthesizer{audio: tts.Audio{
 		PCM:        make([]byte, 4800),
 		SampleRate: 24000,

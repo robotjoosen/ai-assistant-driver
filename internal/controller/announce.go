@@ -18,9 +18,7 @@ import (
 const DefaultAnnounceQueueTimeout = 30 * time.Second
 
 const (
-	// announceRequestBuffer is how many Speak calls can be waiting for Run to pick them up.
-	announceRequestBuffer = 4
-	// maxPendingAnnouncements bounds the queue of announcements waiting for an idle device.
+	announceRequestBuffer   = 4
 	maxPendingAnnouncements = 3
 )
 
@@ -33,7 +31,6 @@ var (
 
 var _ agent.Speaker = (*Controller)(nil)
 
-// announcement is a text waiting for an idle device.
 type announcement struct {
 	text     string
 	queuedAt time.Time
@@ -57,7 +54,6 @@ func (c *Controller) Speak(ctx context.Context, text string) error {
 	}
 }
 
-// enqueueAnnouncement adds text to the pending queue, dropping the oldest when it is full.
 func (c *Controller) enqueueAnnouncement(text string) {
 	if len(c.pendingAnnouncements) >= maxPendingAnnouncements {
 		slog.Warn("announcement queue full, dropping the oldest announcement")
@@ -68,7 +64,6 @@ func (c *Controller) enqueueAnnouncement(text string) {
 	c.armAnnounceTimer()
 }
 
-// announceExpiry is the expiry timer's channel, or nil (never ready) when nothing is pending.
 func (c *Controller) announceExpiry() <-chan time.Time {
 	if c.announceTimer == nil {
 		return nil
@@ -77,7 +72,6 @@ func (c *Controller) announceExpiry() <-chan time.Time {
 	return c.announceTimer.C
 }
 
-// armAnnounceTimer points the single expiry timer at the oldest pending announcement.
 func (c *Controller) armAnnounceTimer() {
 	if c.announceTimer != nil {
 		c.announceTimer.Stop()
@@ -105,15 +99,11 @@ func (c *Controller) dropExpiredAnnouncements() {
 		dropped = true
 	}
 
-	// Run calls this after every event, so only touch the timer when it has to change.
 	if dropped || c.announceTimer == nil {
 		c.armAnnounceTimer()
 	}
 }
 
-// drainAnnouncements starts the next pending announcement once the controller is idle with
-// no playback pending. Run calls it after every event, so it also fires after any path back
-// to idle.
 func (c *Controller) drainAnnouncements() {
 	c.dropExpiredAnnouncements()
 
@@ -125,7 +115,6 @@ func (c *Controller) drainAnnouncements() {
 	}
 }
 
-// startAnnouncement plays text on the device's media player. A failure drops the announcement.
 func (c *Controller) startAnnouncement(text string) {
 	key := c.getMediaPlayerKey()
 	if key == 0 {

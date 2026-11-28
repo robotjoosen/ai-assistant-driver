@@ -12,7 +12,7 @@ import (
 
 const ErrorResponse = "Sorry, I couldn't process that request."
 
-// MaxToolRounds caps the tool-call rounds per request so a looping model cannot hang the worker.
+// MaxToolRounds caps the tool-call rounds per request.
 const MaxToolRounds = 8
 
 type ThinkingPhase struct {
@@ -93,7 +93,6 @@ func (p *ThinkingPhase) Run(ctx context.Context, transcript, hint string) string
 	return response
 }
 
-// logLLMCall records one model round trip. It logs sizes only, never the text itself.
 func logLLMCall(round int, started time.Time, response string, toolCalls []llm.ToolCall) {
 	slog.Info("llm call",
 		slog.Int("round", round),

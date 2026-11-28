@@ -19,8 +19,6 @@ func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, err
 
 func (f fakeSynthesizer) Close() error { return nil }
 
-// fakeWAVServer records the path it was asked to serve and answers with url.
-// cleanups counts how often the cleanup func it handed out ran.
 type fakeWAVServer struct {
 	path     string
 	url      string
@@ -58,7 +56,6 @@ func (f *fakeTranscriber) Reset()                {}
 func (f *fakeTranscriber) ResetVAD()             {}
 func (f *fakeTranscriber) SilenceDetected() bool { return f.silence }
 
-// fakeInbox records the messages put on it and fails with err when set.
 type fakeInbox struct {
 	messages []agent.Message
 	err      error

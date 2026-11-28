@@ -18,7 +18,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 )
 
-// outgoingQueueSize is how many frames may wait for one session's writer.
 const outgoingQueueSize = 16
 
 // Server accepts chat clients on a unix socket. It is the agent.Sink of the
@@ -27,7 +26,7 @@ type Server struct {
 	socketPath string
 	inbox      agent.Inbox
 
-	mu       sync.Mutex // guards listener, sessions and closed
+	mu       sync.Mutex
 	listener net.Listener
 	sessions map[string]*session
 	closed   bool
@@ -50,8 +49,6 @@ func NewServer(socketPath string, inbox agent.Inbox) *Server {
 	}
 }
 
-// session is one connected client. Frames go through a bounded queue drained by
-// a writer goroutine, so a client that never reads cannot block the agent.
 type session struct {
 	id   string
 	conn net.Conn
@@ -59,8 +56,6 @@ type session struct {
 	done chan struct{}
 	once sync.Once
 
-	// speak is whether this session's replies are also spoken. Only the read loop
-	// writes it; atomic keeps it safe regardless.
 	speak atomic.Bool
 }
 
@@ -73,8 +68,6 @@ func (s *session) close() {
 	})
 }
 
-// enqueue queues frame without blocking; it reports false when the queue is
-// full or the session is closed.
 func (s *session) enqueue(frame Frame) bool {
 	select {
 	case <-s.done:
@@ -165,9 +158,6 @@ func (s *Server) removeStaleSocket() error {
 	return nil
 }
 
-// isStaleSocketErr reports whether a failed dial means nobody listens on the
-// socket. Other errors (a full backlog, permissions) say nothing about that, so
-// the file must be left alone.
 func isStaleSocketErr(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT)
 }
@@ -324,8 +314,6 @@ func (s *Server) readLoop(sess *session) {
 	}
 }
 
-// handleSpeak applies a speak frame to sess and answers with a notice, or with
-// an error frame (changing nothing) for any value but "on" or "off".
 func handleSpeak(sess *session, value string) {
 	switch value {
 	case "on", "off":

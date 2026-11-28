@@ -12,7 +12,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
-// tool wraps one MCP server tool as an llm.Tool.
 type tool struct {
 	name        string
 	remoteName  string
@@ -31,8 +30,6 @@ func (t *tool) Parameters() map[string]any { return t.parameters }
 func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error) {
 	result, err := t.session.CallTool(ctx, &sdk.CallToolParams{Name: t.remoteName, Arguments: args})
 	if err != nil {
-		// A plain error: wrapping err would keep the URL reachable through Unwrap.
-		// A finished context is the caller's own and safe to wrap.
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("calling MCP tool %s: %w", t.name, ctx.Err())
 		}
@@ -55,7 +52,6 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 	return joined, nil
 }
 
-// listTools lists the session's tools and wraps each one, prefixed with the server name.
 func listTools(ctx context.Context, cfg ServerConfig, session *sdk.ClientSession) ([]llm.Tool, error) {
 	var tools []llm.Tool
 
@@ -64,7 +60,6 @@ func listTools(ctx context.Context, cfg ServerConfig, session *sdk.ClientSession
 			return nil, fmt.Errorf("listing tools: %w", err)
 		}
 
-		// The schema arrives as an arbitrary value; a JSON round trip gives a plain map.
 		var parameters map[string]any
 		encoded, err := json.Marshal(remote.InputSchema)
 		if err != nil {

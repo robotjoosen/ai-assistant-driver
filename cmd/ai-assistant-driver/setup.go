@@ -92,8 +92,6 @@ func newLLMClient(cfg *config.Config) (llm.Client, error) {
 	return client, nil
 }
 
-// redactedURL returns raw with any password masked, or "" when it does not
-// parse, so a malformed value carrying a credential is never logged.
 func redactedURL(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -103,9 +101,6 @@ func redactedURL(raw string) string {
 	return parsed.Redacted()
 }
 
-// newHTTPServer builds the HTTP server without starting it. The controller is
-// attached with SetController afterwards because it needs the server as its
-// WAV server first.
 func newHTTPServer(cfg *config.Config) *http.Server {
 	server := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
 	server.SetAPIKey(cfg.API.APIKey)
@@ -135,7 +130,6 @@ func newHistoryManager(cfg *config.Config, llmClient llm.Client) (*history.Conve
 	return manager, nil
 }
 
-// newNativeTools registers the built-in tools once and returns them.
 func newNativeTools(cfg *config.Config) []llm.Tool {
 	openwrtClient := openwrt.NewClient(
 		cfg.OpenWrt.Host,
@@ -160,8 +154,6 @@ func newNativeTools(cfg *config.Config) []llm.Tool {
 	return tools
 }
 
-// newThinkingPhase builds a thinking phase with its own tool executor, so each
-// channel can get its own tool set.
 func newThinkingPhase(llmClient llm.Client, historyManager *history.ConversationManager, tools []llm.Tool) *phases.ThinkingPhase {
 	executor := llm.NewToolExecutor()
 	executor.Register(tools...)
@@ -169,8 +161,6 @@ func newThinkingPhase(llmClient llm.Client, historyManager *history.Conversation
 	return phases.NewThinkingPhase(llmClient, historyManager, executor)
 }
 
-// splitMCPTools returns the tool sets of the voice and SSH channels: the native
-// tools plus MCP tools, where voice only gets tools of servers with Voice set.
 func splitMCPTools(native []llm.Tool, servers []mcp.Server) (voice, ssh []llm.Tool) {
 	voice = append(voice, native...)
 	ssh = append(ssh, native...)

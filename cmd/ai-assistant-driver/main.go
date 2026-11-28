@@ -17,23 +17,16 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
 )
 
-// version is set at build time via -ldflags "-X main.version=vX.Y.Z" (see
-// .github/workflows/release.yml). It stays "dev" for unstamped local builds.
 var version = "dev"
 
-// inboxSize is how many messages can queue for the agent before senders see ErrInboxFull.
 const inboxSize = 16
 
 func main() {
-	// Must be checked before loadConfiguration: --version has to work even
-	// when required environment variables are missing, and must never start
-	// the server or connect to ESPHome.
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
 		fmt.Println(version)
 		return
 	}
 
-	// Also before loadConfiguration: the chat client needs no ESPHome or LLM settings.
 	if len(os.Args) > 1 && os.Args[1] == "chat" {
 		if err := runChat(os.Args[2:]); err != nil {
 			slog.Error("chat failed", "error", err)
@@ -49,8 +42,6 @@ func main() {
 		return
 	}
 
-	// Fail fast on a malformed value, before any connection is made. The error
-	// never carries the content, which may hold tokens.
 	mcpConfigs, err := mcp.ParseServers(cfg.MCPServers)
 	if err != nil {
 		slog.Error("setup failed", "error", err)
@@ -130,7 +121,6 @@ func main() {
 
 	httpServer.SetController(ctrl)
 
-	// SSH gets every MCP tool; voice only those of servers the owner opted in.
 	nativeTools := newNativeTools(cfg)
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
@@ -194,8 +184,6 @@ func main() {
 
 const chatUsage = "usage: ai-assistant-driver chat [--speak]"
 
-// parseChatFlags parses the arguments after "chat" and reports whether
-// --speak was given. For -h/--help the error wraps flag.ErrHelp.
 func parseChatFlags(args []string) (speak bool, err error) {
 	flags := flag.NewFlagSet("chat", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -211,7 +199,6 @@ func parseChatFlags(args []string) (speak bool, err error) {
 	return speak, nil
 }
 
-// runChat runs the interactive chat client until stdin ends or the user interrupts.
 func runChat(args []string) error {
 	speak, err := parseChatFlags(args)
 	if errors.Is(err, flag.ErrHelp) {

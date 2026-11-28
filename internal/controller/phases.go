@@ -24,8 +24,6 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 		}
 		c.handleListeningStart()
 	case esphome.VoiceAssistantPhaseIdle:
-		// The agent answers asynchronously: an idle event (the client maps unrecognised
-		// device events to it) must not discard the pending reply.
 		if c.phase == PhaseThinking {
 			slog.Debug("ignoring idle event while a reply is pending", "phase", c.phase.String())
 			return
@@ -38,9 +36,6 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 	}
 }
 
-// handleStopRequest handles the device asking to stop the run. The device then waits for the
-// run to end, so a listening session is closed and ended explicitly; without that the device
-// stays stuck until it is rebooted. A reply in flight is still spoken, as for an idle event.
 func (c *Controller) handleStopRequest() {
 	switch c.phase {
 	case PhaseListening:
@@ -103,7 +98,6 @@ func (c *Controller) handleListeningStart() {
 	transcriber.Reset()
 	transcriber.ResetVAD()
 
-	// A new listening phase means the previous reply's playback is over.
 	c.stopPlaybackTimer()
 	c.endChunks()
 	if c.ttsCleanup != nil {
@@ -132,7 +126,6 @@ func (c *Controller) handleListeningEnd() {
 		slog.Error("failed to send audio-stop", "error", err)
 	}
 
-	// Audio is streamed while the user speaks, so this wait is the transcription time.
 	sttStarted := time.Now()
 	transcript, err := transcriber.Recv()
 	c.sttMs = time.Since(sttStarted)
@@ -205,8 +198,6 @@ func (c *Controller) handleThinkingStart() {
 	slog.Info("thinking phase started", "id", msg.ID, "transcript", c.transcript)
 }
 
-// handleReply speaks the agent's reply when it answers the pending message and
-// drops it otherwise (late, stale or unsolicited).
 func (c *Controller) handleReply(reply agent.Reply) {
 	if c.phase != PhaseThinking || reply.InReplyTo != c.pendingID {
 		slog.Info("dropping reply",
@@ -242,7 +233,6 @@ func (c *Controller) handleThinkingTimeout() {
 	c.abortThinking(errors.New("timed out waiting for reply"))
 }
 
-// abortThinking reports err, returns to idle and tells the device the run is over.
 func (c *Controller) abortThinking(err error) {
 	c.sendError(ErrorEvent{
 		Phase:       PhaseThinking,
@@ -253,7 +243,6 @@ func (c *Controller) abortThinking(err error) {
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
-// thinkingTimeout is the timer's channel, or nil (never ready) when no timer runs.
 func (c *Controller) thinkingTimeout() <-chan time.Time {
 	if c.thinkingTimer == nil {
 		return nil
@@ -269,7 +258,6 @@ func (c *Controller) stopThinkingTimer() {
 	}
 }
 
-// playbackTimeout is the playback timer's channel, or nil (never ready) when no timer runs.
 func (c *Controller) playbackTimeout() <-chan time.Time {
 	if c.playbackTimer == nil {
 		return nil
@@ -285,12 +273,9 @@ func (c *Controller) stopPlaybackTimer() {
 	}
 }
 
-// handlePlaybackTimeout ends the voice session when the media player never reported idle,
-// so the device does not stay in its replying state and the temp WAV file is removed.
 func (c *Controller) handlePlaybackTimeout() {
 	c.playbackTimer = nil
 
-	// No pending cleanup means playback already ended, so the session end was sent.
 	if c.ttsCleanup == nil {
 		return
 	}
@@ -312,7 +297,6 @@ func (c *Controller) handlePlaybackTimeout() {
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
-// reset returns to idle and forgets the conversation turn in flight.
 func (c *Controller) reset() {
 	c.stopThinkingTimer()
 	c.stopPlaybackTimer()
@@ -338,7 +322,6 @@ func (c *Controller) handleReplyStart() {
 
 	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, c.config.WAVServer, c.commands, c.config.Conversational.StoragePath)
 
-	// With chunking, only the first piece is synthesized before the device starts playing.
 	spoken := c.llmResponse
 	chunks := c.replyChunks()
 	if chunks != nil {
@@ -371,9 +354,6 @@ func (c *Controller) handleReplyStart() {
 	slog.Info("reply phase completed")
 }
 
-// logVoiceTiming logs where the time of one voice exchange went. The total excludes the
-// end-of-speech silence window (VAD_MIN_SILENCE_MS) that precedes speechEndedAt, and the
-// device's own fetch and playback start that follow ttsEndSentAt.
 func (c *Controller) logVoiceTiming(ttsEndSentAt time.Time) {
 	slog.Info("voice timing",
 		slog.Int64("stt_ms", c.sttMs.Milliseconds()),

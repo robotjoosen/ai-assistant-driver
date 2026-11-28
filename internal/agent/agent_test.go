@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-// testDeadline bounds every wait so a broken worker fails the test instead of hanging it.
 const testDeadline = 5 * time.Second
 
 type thinkCall struct {
@@ -21,7 +20,6 @@ type thinkCall struct {
 	hint string
 }
 
-// fakeThinker records calls and fails the test if it is re-entered.
 type fakeThinker struct {
 	t       *testing.T
 	active  atomic.Int32
@@ -73,7 +71,6 @@ func (r *fakeRecorder) snapshot() []recordCall {
 	return append([]recordCall(nil), r.calls...)
 }
 
-// fakeOutbox publishes every sent exchange on a channel so tests can wait for it.
 type fakeOutbox struct {
 	sent chan Exchange
 }
@@ -226,7 +223,6 @@ func TestAgent_CopiesSpeakToReply(t *testing.T) {
 func TestAgent_SkipsExpiredMessage(t *testing.T) {
 	h := startAgent(t, testDeadline)
 	h.put(t, Message{ID: "1", Origin: voiceOrigin, Text: "stale", Deadline: time.Now().Add(-time.Minute)})
-	// The live message is processed after the stale one, so once it is out the stale one was handled.
 	h.put(t, Message{ID: "2", Origin: voiceOrigin, Text: "live"})
 
 	ex := h.outbox.next(t)
@@ -265,8 +261,6 @@ func TestAgent_MessageTimeoutFreesWorker(t *testing.T) {
 }
 
 func TestAgent_MessageDeadlineShortensTimeout(t *testing.T) {
-	// The timeout is far above the 5 s wait for a reply, so only the message
-	// deadline can produce one in time; 200 ms leaves room for a slow dequeue.
 	h := startAgent(t, 30*time.Second)
 	h.voice.respond = func(ctx context.Context, text string) string {
 		<-ctx.Done()
@@ -292,7 +286,6 @@ func TestAgent_DropsMessageWithoutThinker(t *testing.T) {
 	}
 }
 
-// syncBuffer lets a test read captured log output while the worker may still write.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -312,8 +305,6 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// captureLogs routes the default slog logger into a buffer until the test ends.
-// Call it before startAgent so the logger is restored only after the worker stopped.
 func captureLogs(t *testing.T) *syncBuffer {
 	t.Helper()
 
@@ -325,7 +316,6 @@ func captureLogs(t *testing.T) *syncBuffer {
 	return buf
 }
 
-// logLines returns the captured log records whose message is msg.
 func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	t.Helper()
 
@@ -346,7 +336,6 @@ func logLines(t *testing.T, buf *syncBuffer, msg string) []map[string]any {
 	return lines
 }
 
-// requireNonNegativeInt fails unless record[key] is a whole number >= 0.
 func requireNonNegativeInt(t *testing.T, record map[string]any, key string) {
 	t.Helper()
 

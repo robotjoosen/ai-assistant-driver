@@ -164,8 +164,6 @@ func (c *testClient) next(t *testing.T) Frame {
 	}
 }
 
-// connect opens a client and waits until the server has registered it, which
-// is when its first message reaches the inbox.
 func connect(t *testing.T, path string, inbox *fakeInbox) (*testClient, string) {
 	t.Helper()
 	c := dial(t, path)
@@ -214,7 +212,6 @@ func TestServer_ReplyGoesOnlyToAskingSession(t *testing.T) {
 		t.Errorf("A got %+v", got)
 	}
 
-	// B's first frame must be the voice frame sent afterwards, not A's reply.
 	srv.Observe(agent.Exchange{})
 	if got := clientB.next(t); got.Kind != KindVoice {
 		t.Errorf("B got %+v, want the voice frame", got)
@@ -328,7 +325,6 @@ func TestServer_SlowClientDoesNotBlockObserve(t *testing.T) {
 	inbox := newFakeInbox()
 	srv, path := startServer(t, inbox)
 
-	// This client never reads, so its socket buffer and queue fill up.
 	connect(t, path, inbox)
 
 	exchange := agent.Exchange{
@@ -382,7 +378,6 @@ func TestServer_RefusesLiveSocket(t *testing.T) {
 		}
 	}
 
-	// The first server must still be reachable.
 	dial(t, path)
 }
 
@@ -460,8 +455,6 @@ func TestRunClient_PrintsReplyAndVoiceLines(t *testing.T) {
 	}
 }
 
-// speakFixture is a running client wired to pipes: write lines to in, read the
-// printed lines from out.
 type speakFixture struct {
 	in  io.Writer
 	out chan string

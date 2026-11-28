@@ -15,8 +15,6 @@ import (
 )
 
 type Client struct {
-	// mu serializes the public methods: they read and write token, and the agent
-	// may run two tool calls at once.
 	mu       sync.Mutex
 	baseURL  string
 	username string

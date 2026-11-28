@@ -11,10 +11,8 @@ import (
 // EnvSocketPath names the environment variable holding the socket path.
 const EnvSocketPath = "CHAT_SOCKET_PATH"
 
-// maxLineBytes is the longest line (one JSON frame) either side accepts.
 const maxLineBytes = 1 << 20
 
-// Frame kinds.
 const (
 	// KindMessage is sent by the client: Text is what the user typed.
 	KindMessage = "message"

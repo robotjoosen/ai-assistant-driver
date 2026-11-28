@@ -60,8 +60,6 @@ type echoIn struct {
 	Text string `json:"text"`
 }
 
-// testTools connects an in-memory server exposing echo, fail and hang tools and
-// returns the wrapped tools by name.
 func testTools(t *testing.T) map[string]llm.Tool {
 	t.Helper()
 
@@ -194,7 +192,6 @@ func TestConnect_SkipsUnreachableServer(t *testing.T) {
 	}
 }
 
-// Not parallel: it swaps the default logger.
 func TestConnect_ConnectFailureLogDoesNotLeakURL(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()
@@ -224,9 +221,6 @@ func TestConnect_ConnectFailureLogDoesNotLeakURL(t *testing.T) {
 	}
 }
 
-// downHTTPServer starts an HTTP MCP server with an echo tool, connects to it
-// with a secret in the URL, then takes the server down so every later call
-// fails in the transport with an error that echoes the URL.
 func downHTTPServer(t *testing.T) (Server, func()) {
 	t.Helper()
 

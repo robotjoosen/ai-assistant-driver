@@ -141,9 +141,8 @@ func TestCalculateRMS_Loud(t *testing.T) {
 	}
 }
 
-const testFrameSamples = 512 // 32 ms at 16 kHz
+const testFrameSamples = 512
 
-// constantFrame returns one frame whose RMS equals amplitude.
 func constantFrame(amplitude int16) []byte {
 	frame := make([]byte, testFrameSamples*2)
 	for i := range testFrameSamples {
@@ -153,7 +152,6 @@ func constantFrame(amplitude int16) []byte {
 	return frame
 }
 
-// newLearnedDetector returns a detector whose noise-floor learning (on silence) is done.
 func newLearnedDetector(t *testing.T, options ...Option) *Detector {
 	t.Helper()
 	d := NewDetector(append([]Option{WithLearningFrames(4), WithMinSilenceMs(128)}, options...)...)
@@ -166,8 +164,6 @@ func newLearnedDetector(t *testing.T, options ...Option) *Detector {
 	return d
 }
 
-// feed processes frames of the given amplitude and returns the 1-based index of the
-// frame that ended speech, or 0 if none did.
 func feed(d *Detector, amplitude int16, frames int) int {
 	frame := constantFrame(amplitude)
 	for i := 1; i <= frames; i++ {
@@ -181,7 +177,6 @@ func feed(d *Detector, amplitude int16, frames int) int {
 func TestDetector_NoEndOfSpeechWithoutSpeech(t *testing.T) {
 	d := newLearnedDetector(t)
 
-	// 100 silent frames (3.2 s) is far beyond minSilence (4 frames) but below the 8 s timeout.
 	if got := feed(d, 0, 100); got != 0 {
 		t.Fatalf("speech ended at frame %d without any speech", got)
 	}
@@ -196,7 +191,6 @@ func TestDetector_EndsAfterSpeechThenSilence(t *testing.T) {
 	if got := feed(d, 1000, 5); got != 0 {
 		t.Fatalf("speech ended at frame %d during speech", got)
 	}
-	// minSilenceFrames = 128/32 = 4 silent frames.
 	if got := feed(d, 0, 10); got != 4 {
 		t.Fatalf("speech ended at silent frame %d, want 4", got)
 	}
@@ -208,7 +202,7 @@ func TestDetector_EndsAfterSpeechThenSilence(t *testing.T) {
 func TestDetector_SingleLoudFrameIsNotSpeech(t *testing.T) {
 	tests := []struct {
 		name string
-		loud []int // pattern per cycle: loud frame counts separated by one silent frame
+		loud []int
 	}{
 		{"isolated_single_frames", []int{1, 1, 1, 1, 1}},
 		{"pairs_below_minimum", []int{2, 2, 2, 2}},
@@ -224,7 +218,6 @@ func TestDetector_SingleLoudFrameIsNotSpeech(t *testing.T) {
 					t.Fatalf("ended after one silent frame at %d", got)
 				}
 			}
-			// Had speech been confirmed, these silent frames would end it (minSilence = 4).
 			if got := feed(d, 0, 20); got != 0 {
 				t.Errorf("speech ended at frame %d, but only sub-minimum bursts were heard", got)
 			}
@@ -233,7 +226,7 @@ func TestDetector_SingleLoudFrameIsNotSpeech(t *testing.T) {
 }
 
 func TestDetector_NoSpeechTimeoutEndsListening(t *testing.T) {
-	d := newLearnedDetector(t, WithMaxWaitMs(1000)) // 31 frames
+	d := newLearnedDetector(t, WithMaxWaitMs(1000))
 
 	if got := feed(d, 0, 100); got != 31 {
 		t.Fatalf("no-speech timeout fired at frame %d, want 31", got)
@@ -241,10 +234,8 @@ func TestDetector_NoSpeechTimeoutEndsListening(t *testing.T) {
 }
 
 func TestDetector_MaxUtteranceEndsListening(t *testing.T) {
-	d := newLearnedDetector(t, WithMaxSpeechMs(640)) // 20 frames
+	d := newLearnedDetector(t, WithMaxSpeechMs(640))
 
-	// Continuous speech: it must be cut off at the cap. Speech is confirmed on frame 3,
-	// so the 20th speech frame is the 22nd frame fed.
 	got := feed(d, 1000, 100)
 	if got == 0 {
 		t.Fatal("continuous speech never ended")

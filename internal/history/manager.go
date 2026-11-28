@@ -21,7 +21,6 @@ type Message struct {
 	Response   string    `json:"response"`
 	Timestamp  time.Time `json:"timestamp"`
 	// Origin is the channel that produced the message: "voice" or "ssh:<session>".
-	// It is stored only and never shown in GetContext. Empty for legacy entries.
 	Origin string `json:"origin,omitempty"`
 }
 
@@ -110,9 +109,6 @@ func (m *ConversationManager) AddMessageFrom(origin, transcript, response string
 	}
 }
 
-// formatTurn renders one exchange. The channel label lets a model tell what the
-// microphone heard from what the owner typed, so spoken text is not mistaken
-// for an owner's instruction. Entries without an origin stay unlabeled.
 func formatTurn(number int, msg Message) string {
 	label := ""
 	switch {

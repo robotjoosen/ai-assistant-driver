@@ -11,8 +11,6 @@ import (
 
 const testMediaPlayerKey = 7
 
-// announceController returns an idle controller wired to a fake media player with key
-// testMediaPlayerKey. Its channels are unbuffered so tests can feed events to Run.
 func announceController(t *testing.T) (
 	c *Controller,
 	commands chan esphome.Command,
@@ -36,8 +34,6 @@ func announceController(t *testing.T) (
 	return c, commands, wavServer, voiceEvents, mediaEvents
 }
 
-// pumpAnnouncements does what Run does for announcements, without a goroutine: it moves
-// queued requests into the pending queue and starts what may start.
 func pumpAnnouncements(c *Controller) {
 	for {
 		select {
@@ -59,7 +55,6 @@ func mustSpeak(t *testing.T, c *Controller, text string) {
 	}
 }
 
-// receiveCommand returns the next command or fails when none arrives before the deadline.
 func receiveCommand(t *testing.T, commands <-chan esphome.Command) esphome.Command {
 	t.Helper()
 
@@ -97,7 +92,6 @@ func TestController_SpeakEnqueuesWithoutBlocking(t *testing.T) {
 		}
 	}
 
-	// Nothing reads the queue, so a blocking Speak would hang this test.
 	if err := c.Speak(context.Background(), "one too many"); !errors.Is(err, ErrAnnounceQueueFull) {
 		t.Errorf("Speak on a full queue error = %v, want ErrAnnounceQueueFull", err)
 	}
@@ -324,7 +318,6 @@ func TestController_WakeWordDuringAnnouncementCleansUp(t *testing.T) {
 		t.Errorf("pending announcements = %d, want 1: queued ones wait out the voice exchange", len(c.pendingAnnouncements))
 	}
 
-	// The wake word leaves the controller listening, so the queued one must not start.
 	pumpAnnouncements(c)
 	c.handleMediaPlayerEvent(esphome.MediaPlayerEvent{State: "MEDIA_PLAYER_STATE_IDLE"})
 
@@ -370,7 +363,6 @@ func TestController_IdleBeforePlaybackStartedIsIgnoredForAnnouncement(t *testing
 	pumpAnnouncements(c)
 	requirePlayMedia(t, receiveCommand(t, commands), "http://x/announce.wav")
 
-	// A volume or mute report can still say IDLE before the device fetched the file.
 	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
 	pumpAnnouncements(c)
 

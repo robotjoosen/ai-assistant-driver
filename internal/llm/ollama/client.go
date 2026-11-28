@@ -26,7 +26,6 @@ type Config struct {
 	KeepAlive time.Duration
 }
 
-// maxResponseBytes bounds how much of a response body is read.
 const maxResponseBytes = 1 << 20
 
 type OllamaClient struct {
@@ -38,8 +37,6 @@ type OllamaClient struct {
 	keepAlive     *api.Duration
 }
 
-// bearerTransport adds the API key as a bearer token to requests for the
-// configured scheme and host only, so a redirect elsewhere never receives it.
 type bearerTransport struct {
 	apiKey string
 	scheme string
@@ -65,7 +62,6 @@ func NewClient(cfg Config) (llm.Client, error) {
 	return newClient(cfg, http.DefaultTransport)
 }
 
-// newClient is NewClient with an injectable base transport for tests.
 func newClient(cfg Config, next http.RoundTripper) (llm.Client, error) {
 	baseURL, err := url.Parse(cfg.URL)
 	if err != nil {

@@ -15,7 +15,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
-// connectTimeout bounds connecting to one server and listing its tools.
 const connectTimeout = 30 * time.Second
 
 // Server is a connected MCP server and its wrapped tools.
@@ -24,9 +23,8 @@ type Server struct {
 	Tools  []llm.Tool
 }
 
-// Connect connects to every configured server, lists its tools and wraps them.
-// A server that fails to connect or list is logged and skipped. closeAll ends
-// all sessions and is always non-nil.
+// Connect connects to every configured server and wraps its tools, skipping servers that
+// fail. closeAll ends all sessions and is always non-nil.
 func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeAll func()) {
 	var sessions []openSession
 
@@ -58,7 +56,6 @@ type openSession struct {
 	session *sdk.ClientSession
 }
 
-// closeSession closes a session and logs a failure with the URL redacted.
 func closeSession(cfg ServerConfig, session *sdk.ClientSession) {
 	if err := session.Close(); err != nil {
 		slog.Warn("closing MCP session", "server", cfg.Name, "error", redact(cfg, err))
@@ -94,16 +91,11 @@ func newTransport(cfg ServerConfig) sdk.Transport {
 	return &sdk.CommandTransport{Command: cmd}
 }
 
-// inheritedEnv lists the only variables a stdio server takes from the daemon.
-// The rest (API keys, passwords, the MCP_SERVERS JSON with other servers'
-// tokens) stays private; a server gets its own secrets through ServerConfig.Env.
 var inheritedEnv = map[string]bool{
 	"PATH": true, "HOME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
 	"USER": true, "LOGNAME": true, "SHELL": true, "TERM": true,
 }
 
-// buildEnv returns the subprocess environment: the allowlisted variables from
-// parent plus cfg.Env, which wins on conflict.
 func buildEnv(cfg ServerConfig, parent []string) []string {
 	var env []string
 	for _, entry := range parent {
@@ -127,8 +119,6 @@ func transportName(cfg ServerConfig) string {
 	return "stdio"
 }
 
-// redact returns the error text with the URL, command and arguments replaced,
-// since they may carry tokens and the SDK echoes them in its errors.
 func redact(cfg ServerConfig, err error) string {
 	text := err.Error()
 	secrets := append([]string{cfg.URL, cfg.Command}, cfg.Args...)

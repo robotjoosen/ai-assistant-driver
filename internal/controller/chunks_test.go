@@ -13,8 +13,6 @@ import (
 const longReply = "The weather in Amsterdam today is mostly sunny with a light breeze from the west. " +
 	"Tomorrow it will be cloudy with some rain expected in the afternoon."
 
-// syncWAVServer is a WAVServer safe to call from the chunk goroutine. It numbers its URLs
-// and counts cleanups.
 type syncWAVServer struct {
 	mu       sync.Mutex
 	served   int
@@ -30,8 +28,6 @@ func (s *syncWAVServer) ServeWAV(string) (string, func(), error) {
 	return fmt.Sprintf("http://x/%d.wav", s.served), func() { s.cleanups.Add(1) }, nil
 }
 
-// chunkedController returns a controller that has just spoken the first sentence of
-// longReply, so the second is being synthesized in the background.
 func chunkedController(t *testing.T, reply string) (*Controller, chan esphome.Command, *syncWAVServer) {
 	t.Helper()
 
@@ -53,8 +49,6 @@ func chunkedController(t *testing.T, reply string) (*Controller, chan esphome.Co
 	return c, commands, server
 }
 
-// takeCommands returns what is queued now without closing the channel, so a test can
-// take commands more than once.
 func takeCommands(commands chan esphome.Command) []esphome.Command {
 	var taken []esphome.Command
 

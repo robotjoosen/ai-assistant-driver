@@ -32,7 +32,7 @@ type Outbox interface {
 // Router is an Outbox that delivers by origin channel and mirrors voice
 // exchanges to observers.
 type Router struct {
-	mu        sync.RWMutex // guards sinks, observers and speaker; registration may race with Send
+	mu        sync.RWMutex
 	sinks     map[Channel]Sink
 	observers []Observer
 	speaker   Speaker
@@ -64,11 +64,8 @@ func (r *Router) SetSpeaker(s Speaker) {
 	r.speaker = s
 }
 
-// Send delivers ex to the sink of its origin channel. Voice exchanges are also
-// shown to every observer, even when delivery fails; SSH exchanges never are,
-// so a typed reply is spoken only when its message asked for it, through the
-// speaker. A speaker failure never stops delivery or mirroring. It returns the
-// delivery and speaker errors, if any.
+// Send delivers ex to the sink of its origin channel, mirrors voice exchanges to the
+// observers and speaks replies that ask for it. It returns the delivery and speaker errors.
 func (r *Router) Send(ctx context.Context, ex Exchange) error {
 	channel := ex.Message.Origin.Channel
 
