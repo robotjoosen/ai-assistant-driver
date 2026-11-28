@@ -293,9 +293,9 @@ and `LLM_MODEL` are required.
 | `LLM_MODEL` | none (required) | Model name. |
 | `LLM_THINK` | unset | `false` turns off a reasoning model's thinking phase (faster, applies to all channels); `true` turns it on. Unset leaves it to the model. Setting it on a model without thinking support can make Ollama return an error. |
 | `LLM_KEEP_ALIVE` | unset | How long Ollama keeps the model loaded after a request, e.g. `30m`. Unset uses the server default. |
-| `TTS_CHUNKED` | `false` | Experimental. Speaks a voice reply sentence by sentence: the first sentence is handed to the device while the rest is synthesized and queued behind it (ESPHome enqueue command). Replies under about 60 characters are spoken as one file. `voice timing` `tts_ms` then covers only the first sentence. Not verified on a real device; if the player runs dry between sentences there is an audible gap. |
+| `TTS_CHUNKED` | `false` | Experimental. Speaks a voice reply, and a chat reply spoken with `/speak`, sentence by sentence: the first sentence is handed to the device while the rest is synthesized and queued behind it (ESPHome enqueue command). Replies under about 60 characters are spoken as one file. `voice timing` `tts_ms` then covers only the first sentence. Not verified on a real device; if the player runs dry between sentences there is an audible gap. |
 | `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. |
-| `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the reply before ending the voice session anyway. |
+| `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the audio should have finished playing, before ending the voice session anyway. The audio's own length is added, so a long reply is not cut off. |
 | `SPEAK_QUEUE_TIMEOUT` | `30s` | How long a chat reply waits to be spoken while the device is busy before it is dropped. |
 | `AGENT_MESSAGE_TIMEOUT` | `2m` | Upper bound for the agent to handle one message, on any channel. |
 | `CHAT_SOCKET_PATH` | see below | Unix socket the daemon listens on and `chat` connects to. |

@@ -12,19 +12,22 @@ import (
 const minChunkChars = 60
 
 type chunkResult struct {
-	token   uint64
-	url     string
-	cleanup func()
-	err     error
-	last    bool
+	token    uint64
+	url      string
+	cleanup  func()
+	duration time.Duration
+	err      error
+	last     bool
 }
 
-func (c *Controller) replyChunks() []string {
+// speechChunks splits text into the pieces to speak one after another, or returns nil when it
+// should be spoken as one file: chunking is off or the text is short.
+func (c *Controller) speechChunks(text string) []string {
 	if !c.config.ChunkedTTS {
 		return nil
 	}
 
-	chunks := phases.SplitSentences(c.llmResponse, minChunkChars)
+	chunks := phases.SplitSentences(text, minChunkChars)
 	if len(chunks) < 2 {
 		return nil
 	}
@@ -49,14 +52,14 @@ func (c *Controller) synthesizeChunks(ctx context.Context, token uint64, texts [
 	for i, text := range texts {
 		started := time.Now()
 
-		url, cleanup, err := phases.SynthesizeToURL(
+		url, cleanup, duration, err := phases.SynthesizeToURL(
 			ctx, c.config.TTSSynthesizer, c.config.WAVServer, c.config.Conversational.StoragePath, text)
 		slog.Info("chunk synthesized",
 			slog.Int("chunk", i+1), slog.Int("of", len(texts)),
 			slog.Int64("duration_ms", time.Since(started).Milliseconds()))
 
 		select {
-		case c.chunkResults <- chunkResult{token: token, url: url, cleanup: cleanup, err: err, last: i == len(texts)-1}:
+		case c.chunkResults <- chunkResult{token: token, url: url, cleanup: cleanup, duration: duration, err: err, last: i == len(texts)-1}:
 		case <-ctx.Done():
 			if cleanup != nil {
 				cleanup()
@@ -123,8 +126,7 @@ func (c *Controller) handleChunk(res chunkResult) {
 	slog.Info("chunk queued", "enqueued", !c.playerIdle, "last", res.last)
 
 	c.playerIdle = false
-	c.stopPlaybackTimer()
-	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
+	c.armPlaybackTimer(res.duration)
 
 	if res.last {
 		c.chunksDone = true

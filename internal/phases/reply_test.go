@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
@@ -41,7 +42,7 @@ func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
 	commands := make(chan esphome.Command, 4)
 	phase := NewReplyPhase(synthesizer, server, commands, t.TempDir())
 
-	cleanup, err := phase.Run(context.Background(), "hello")
+	cleanup, duration, err := phase.Run(context.Background(), "hello")
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
@@ -50,6 +51,10 @@ func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
 	info, err := os.Stat(server.path)
 	if err != nil {
 		t.Fatalf("stat served WAV: %v", err)
+	}
+
+	if want := 100 * time.Millisecond; duration != want {
+		t.Errorf("duration = %v, want %v", duration, want)
 	}
 
 	const wantSize = 44 + 1600*2
@@ -87,7 +92,7 @@ func TestSynthesizeToURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			url, cleanup, err := SynthesizeToURL(context.Background(), tt.synthesizer, tt.server, t.TempDir(), "hello")
+			url, cleanup, duration, err := SynthesizeToURL(context.Background(), tt.synthesizer, tt.server, t.TempDir(), "hello")
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("SynthesizeToURL() error = %v, want %v", err, tt.wantErr)
@@ -104,6 +109,10 @@ func TestSynthesizeToURL(t *testing.T) {
 			if url != tt.wantURL {
 				t.Errorf("url = %q, want %q", url, tt.wantURL)
 			}
+
+			if duration != audio.Duration() || duration == 0 {
+				t.Errorf("duration = %v, want %v", duration, audio.Duration())
+			}
 		})
 	}
 }
@@ -112,7 +121,7 @@ func TestSynthesizeToURL_RemovesWAVWhenServingFails(t *testing.T) {
 	audio := tts.Audio{PCM: make([]byte, 64), SampleRate: 22050, BitDepth: 16, Channels: 1}
 	storage := t.TempDir()
 
-	_, _, err := SynthesizeToURL(context.Background(), fakeSynthesizer{audio: audio},
+	_, _, _, err := SynthesizeToURL(context.Background(), fakeSynthesizer{audio: audio},
 		failingWAVServer{err: errors.New("boom")}, storage, "hello")
 	if err == nil {
 		t.Fatal("SynthesizeToURL() error = nil, want an error")

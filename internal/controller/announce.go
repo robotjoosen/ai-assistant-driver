@@ -123,9 +123,15 @@ func (c *Controller) startAnnouncement(text string) {
 		return
 	}
 
-	url, cleanup, err := phases.SynthesizeToURL(
+	spoken := text
+	chunks := c.speechChunks(text)
+	if chunks != nil {
+		spoken = chunks[0]
+	}
+
+	url, cleanup, duration, err := phases.SynthesizeToURL(
 		context.Background(), c.config.TTSSynthesizer, c.config.WAVServer,
-		c.config.Conversational.StoragePath, text)
+		c.config.Conversational.StoragePath, spoken)
 	if err != nil {
 		slog.Error("failed to prepare announcement, dropping it", "error", err)
 
@@ -139,6 +145,11 @@ func (c *Controller) startAnnouncement(text string) {
 	c.ttsCleanup = cleanup
 	c.announcing = true
 	c.playbackSeen = false
-	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
-	slog.Info("announcement started", "text_length", len(text))
+	c.armPlaybackTimer(duration)
+
+	if chunks != nil {
+		c.startChunks(chunks[1:])
+	}
+
+	slog.Info("announcement started", "text_length", len(text), "chunked", chunks != nil)
 }

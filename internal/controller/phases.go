@@ -275,6 +275,13 @@ func (c *Controller) stopPlaybackTimer() {
 	}
 }
 
+// armPlaybackTimer starts the fallback that ends playback when the media player never reports
+// idle. It allows for the audio to play, so a long reply is not cut off by the timeout.
+func (c *Controller) armPlaybackTimer(audio time.Duration) {
+	c.stopPlaybackTimer()
+	c.playbackTimer = time.NewTimer(audio + c.config.PlaybackTimeout)
+}
+
 func (c *Controller) handlePlaybackTimeout() {
 	c.playbackTimer = nil
 
@@ -325,12 +332,12 @@ func (c *Controller) handleReplyStart() {
 	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, c.config.WAVServer, c.commands, c.config.Conversational.StoragePath)
 
 	spoken := c.llmResponse
-	chunks := c.replyChunks()
+	chunks := c.speechChunks(c.llmResponse)
 	if chunks != nil {
 		spoken = chunks[0]
 	}
 
-	cleanup, err := replyPhase.RunSpoken(context.Background(), c.llmResponse, spoken)
+	cleanup, duration, err := replyPhase.RunSpoken(context.Background(), c.llmResponse, spoken)
 	if err != nil {
 		slog.Error("reply phase failed", "error", err)
 		c.sendError(ErrorEvent{
@@ -347,7 +354,7 @@ func (c *Controller) handleReplyStart() {
 	c.reset()
 	c.ttsCleanup = cleanup
 	c.playbackSeen = false
-	c.playbackTimer = time.NewTimer(c.config.PlaybackTimeout)
+	c.armPlaybackTimer(duration)
 
 	if chunks != nil {
 		c.startChunks(chunks[1:])

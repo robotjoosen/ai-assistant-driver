@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tts"
 )
 
 const longReply = "The weather in Amsterdam today is mostly sunny with a light breeze from the west. " +
@@ -200,5 +201,128 @@ func TestController_ShortReplyIsNotChunked(t *testing.T) {
 
 	if c.chunking() {
 		t.Error("a short reply should be spoken as one file")
+	}
+}
+
+func announcementController(t *testing.T, chunked bool) (*Controller, chan esphome.Command, *syncWAVServer) {
+	t.Helper()
+
+	commands := make(chan esphome.Command, 32)
+	server := &syncWAVServer{}
+	c := New(Config{
+		ChunkedTTS:      chunked,
+		PlaybackTimeout: time.Minute,
+		TTSSynthesizer:  fakeSynthesizer{audio: testAudio},
+		WAVServer:       server,
+		Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
+	t.Cleanup(c.endChunks)
+
+	return c, commands, server
+}
+
+func TestController_ChunkedAnnouncementSpeaksFirstSentenceThenEnqueuesTheRest(t *testing.T) {
+	c, commands, server := announcementController(t, true)
+
+	c.startAnnouncement(longReply)
+
+	first := playMediaCommands(takeCommands(commands))
+	if len(first) != 1 || first[0].Enqueue || first[0].Key != testMediaPlayerKey {
+		t.Fatalf("expected one plain play of the first sentence, got %+v", first)
+	}
+
+	if !c.announcing || !c.chunking() {
+		t.Fatalf("announcing = %v, chunking = %v, want both while the rest is pending", c.announcing, c.chunking())
+	}
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_PLAYING"))
+	c.handleChunk(nextChunk(t, c))
+
+	queued := playMediaCommands(takeCommands(commands))
+	if len(queued) != 1 || !queued[0].Enqueue || queued[0].URL == first[0].URL {
+		t.Fatalf("expected one enqueued play of the second sentence, got %+v", queued)
+	}
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+
+	if hasCommand(takeCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("an announcement must not end a voice session")
+	}
+
+	if got := server.cleanups.Load(); got != 2 {
+		t.Errorf("cleanup ran %d times, want 2", got)
+	}
+
+	if c.announcing || c.chunking() || c.ttsCleanup != nil {
+		t.Error("announcement state was not cleared")
+	}
+}
+
+func TestController_AnnouncementIsNotChunkedWhenShortOrWhenChunkingIsOff(t *testing.T) {
+	tests := map[string]struct {
+		chunked bool
+		text    string
+	}{
+		"short_text":        {true, "Hello there."},
+		"chunking_disabled": {false, longReply},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, commands, server := announcementController(t, tt.chunked)
+
+			c.startAnnouncement(tt.text)
+
+			if played := playMediaCommands(takeCommands(commands)); len(played) != 1 {
+				t.Fatalf("expected one play, got %+v", played)
+			}
+
+			if c.chunking() {
+				t.Error("nothing should be pending after a single-file announcement")
+			}
+
+			if server.served != 1 {
+				t.Errorf("%d files synthesized, want 1", server.served)
+			}
+		})
+	}
+}
+
+func TestController_PlaybackTimeoutWaitsForTheAudioToFinish(t *testing.T) {
+	const margin = 5 * time.Millisecond
+
+	long := tts.Audio{PCM: make([]byte, 22050*2*2), SampleRate: 22050, BitDepth: 16, Channels: 1}
+
+	tests := map[string]struct {
+		audio     tts.Audio
+		wantFires bool
+	}{
+		"short_audio_ends_after_the_margin": {testAudio, true},
+		"long_audio_gets_its_own_length":    {long, false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c := New(Config{
+				PlaybackTimeout: margin,
+				TTSSynthesizer:  fakeSynthesizer{audio: tt.audio},
+				WAVServer:       &syncWAVServer{},
+				Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+			}, nil, nil, nil, make(chan esphome.Command, 8), func() uint32 { return testMediaPlayerKey })
+
+			c.startAnnouncement("Hello there.")
+			t.Cleanup(c.stopPlaybackTimer)
+
+			select {
+			case <-c.playbackTimer.C:
+				if !tt.wantFires {
+					t.Error("the timeout fired while the audio was still playing")
+				}
+			case <-time.After(100 * time.Millisecond):
+				if tt.wantFires {
+					t.Error("the timeout did not fire for a short clip")
+				}
+			}
+		})
 	}
 }
