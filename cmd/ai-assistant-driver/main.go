@@ -16,6 +16,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/light"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/speaker"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/volume"
 )
 
@@ -129,6 +130,7 @@ func main() {
 	nativeTools := newNativeTools(cfg)
 	nativeTools = append(nativeTools, volume.NewTools(ctrl)...)
 	nativeTools = append(nativeTools, light.NewTool(ctrl))
+	nativeTools = append(nativeTools, speaker.NewTool(ctrl))
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)

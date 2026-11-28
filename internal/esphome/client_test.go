@@ -154,3 +154,21 @@ func TestClient_LightKeyByName(t *testing.T) {
 		t.Errorf("LightKey(Missing light) = %d, want 0 for an unknown light", got)
 	}
 }
+
+func TestMediaPlayerActionsMapToProtocolCommands(t *testing.T) {
+	want := map[MediaPlayerAction]api.MediaPlayerCommand{
+		MediaPlayerStop:   api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_STOP,
+		MediaPlayerMute:   api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_MUTE,
+		MediaPlayerUnmute: api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_UNMUTE,
+	}
+
+	if len(mediaPlayerCommands) != len(want) {
+		t.Errorf("%d actions mapped, want %d", len(mediaPlayerCommands), len(want))
+	}
+
+	for action, command := range want {
+		if got := mediaPlayerCommands[action]; got != command {
+			t.Errorf("action %d maps to %v, want %v", action, got, command)
+		}
+	}
+}

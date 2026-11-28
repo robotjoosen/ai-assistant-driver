@@ -547,6 +547,20 @@ func (c *Client) processCommand(cmd Command) {
 			payload = p
 		}
 		c.sendMediaPlayerVolume(payload.Key, payload.Level)
+	case CommandMediaPlayerControl:
+		var payload MediaPlayerControlPayload
+		if p, ok := cmd.Payload.(MediaPlayerControlPayload); ok {
+			payload = p
+		}
+
+		command, known := mediaPlayerCommands[payload.Action]
+		if !known {
+			slog.Warn("unknown media player action", "action", payload.Action)
+
+			return
+		}
+
+		c.sendMediaPlayerCommand(MediaPlayerCommandPayload{Key: payload.Key}, command)
 	case CommandLightSet:
 		var payload LightPayload
 		if p, ok := cmd.Payload.(LightPayload); ok {
@@ -613,6 +627,13 @@ func buildPlayMediaRequest(payload PlayMediaPayload) (*api.MediaPlayerCommandReq
 	}
 
 	return req, nil
+}
+
+// mediaPlayerCommands maps each action to its ESPHome API command.
+var mediaPlayerCommands = map[MediaPlayerAction]api.MediaPlayerCommand{
+	MediaPlayerStop:   api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_STOP,
+	MediaPlayerMute:   api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_MUTE,
+	MediaPlayerUnmute: api.MediaPlayerCommand_MEDIA_PLAYER_COMMAND_UNMUTE,
 }
 
 // mediaPlayerCommandEnqueue is MEDIA_PLAYER_COMMAND_ENQUEUE in the ESPHome API.

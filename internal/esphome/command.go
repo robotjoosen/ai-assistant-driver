@@ -18,6 +18,7 @@ const (
 	CommandVolumeSet
 	CommandPlayMedia
 	CommandLightSet
+	CommandMediaPlayerControl
 )
 
 type Command struct {
@@ -50,6 +51,22 @@ type PlayMediaPayload struct {
 	// Enqueue adds URL to the end of the announcement playlist instead of replacing
 	// what is playing.
 	Enqueue bool
+}
+
+// MediaPlayerAction is a stop or mute command for the media player.
+type MediaPlayerAction int
+
+// The media player actions.
+const (
+	MediaPlayerStop MediaPlayerAction = iota
+	MediaPlayerMute
+	MediaPlayerUnmute
+)
+
+// MediaPlayerControlPayload applies Action to the media player with the given key.
+type MediaPlayerControlPayload struct {
+	Key    uint32
+	Action MediaPlayerAction
 }
 
 // LightPayload sets the light with the given key. Without On it turns the light off and ignores

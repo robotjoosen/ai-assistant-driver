@@ -122,6 +122,7 @@ type Controller struct {
 
 	chunkCancel          context.CancelFunc
 	chunkResults         chan chunkResult
+	speakerStops         chan struct{}
 	chunkToken           uint64
 	chunksDone           bool
 	playerIdle           bool
@@ -167,6 +168,7 @@ func New(
 		config:               cfg,
 		replies:              make(chan agent.Reply, 1),
 		chunkResults:         make(chan chunkResult, 8),
+		speakerStops:         make(chan struct{}, 1),
 		announceRequests:     make(chan string, announceRequestBuffer),
 		phase:                PhaseIdle,
 		voiceAssistantEvents: voiceAssistantEvents,
@@ -221,6 +223,8 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleReply(reply)
 		case res := <-c.chunkResults:
 			c.handleChunk(res)
+		case <-c.speakerStops:
+			c.handleSpeakerStop()
 		case <-c.thinkingTimeout():
 			c.handleThinkingTimeout()
 		case <-c.playbackTimeout():

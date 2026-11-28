@@ -347,8 +347,8 @@ Tool availability per channel:
 - SSH can use all MCP tools.
 - Voice can use only MCP tools from servers with `"voice": true` (default `false`). Anything the
   microphone hears could otherwise trigger a side-effecting tool.
-- Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`, `set_light`) are available
-  to both.
+- Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`, `set_light`,
+  `control_speaker`) are available to both.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
   firmware); `get_volume` reports the volume and mute state the device last sent. Both fail with
   an error when the device has not sent its media player state yet. `set_light` takes `phase`
@@ -358,6 +358,11 @@ Tool availability per channel:
   daemon restarts. Listening and thinking pulse, so their brightness is fixed; the error and timer
   colours stay in the firmware. The daemon finds the lights by those entity names, so renaming one
   in the firmware breaks the tool. Changing the firmware means flashing it again (OTA works).
+  `control_speaker` takes `action`: `stop`, `mute` or `unmute`. Mute keeps the volume
+  (`get_volume` reports it). `stop` also drops the rest of a chunked reply. There is no pause: the
+  device plays everything as an announcement, ESPHome cannot pause an announcement, and a pause
+  command makes the player report paused instead of idle until a play command, so the daemon would
+  never see playback end.
 
 ## Voice device button
 
