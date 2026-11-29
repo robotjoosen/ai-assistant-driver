@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from trim import PAD, SAMPLE_RATE, trim_silence
+from trim import PAD, SAMPLE_RATE, speech_span, trim_silence
 
 
 def hiss(seconds: float, level: float = 0.001) -> np.ndarray:
@@ -40,6 +40,22 @@ class TrimSilenceTest(unittest.TestCase):
 
         self.assertGreaterEqual(len(trimmed), int(1.75 * SAMPLE_RATE))
 
+    def test_a_cluster_of_blips_before_the_speech_is_cut(self) -> None:
+        # Chime tail and clicks: three 150 ms sounds 300 ms apart, then a second of quiet, then speech.
+        blips = np.concatenate([burst(0.15), hiss(0.3), burst(0.15), hiss(0.3), burst(0.15), hiss(1.0)])
+        audio = np.concatenate([blips, burst(1.0), hiss(0.5)])
+
+        trimmed = trim_silence(audio)
+
+        self.assertAlmostEqual(len(trimmed), SAMPLE_RATE + 2 * PAD, delta=SAMPLE_RATE // 25)
+
+    def test_a_loud_blip_does_not_outweigh_quiet_speech(self) -> None:
+        audio = np.concatenate([burst(0.1, 0.3), hiss(1.2), burst(1.5, 0.02), hiss(0.5)])
+
+        trimmed = trim_silence(audio)
+
+        self.assertLess(len(trimmed), len(audio) - SAMPLE_RATE // 2)
+
     def test_a_hiss_ramp_before_the_speech_is_cut(self) -> None:
         # Hiss that rises to 4x the floor, as on the device, must not count as speech.
         audio = np.concatenate([hiss(0.6, 0.0005), hiss(1.0, 0.003), burst(1.0, 0.03), hiss(0.5, 0.0005)])
@@ -62,6 +78,17 @@ class TrimSilenceTest(unittest.TestCase):
         audio = hiss(0.01)
 
         self.assertIs(trim_silence(audio), audio)
+
+    def test_speech_span_marks_the_speech_with_padding(self) -> None:
+        audio = np.concatenate([hiss(1.2), burst(1.0), hiss(1.0)])
+
+        start, end = speech_span(audio)
+
+        self.assertAlmostEqual(end - start, SAMPLE_RATE + 2 * PAD, delta=SAMPLE_RATE // 25)
+
+    def test_speech_span_is_none_without_speech(self) -> None:
+        self.assertIsNone(speech_span(hiss(2.0)))
+        self.assertIsNone(speech_span(hiss(0.01)))
 
 
 if __name__ == "__main__":
