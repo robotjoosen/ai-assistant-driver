@@ -126,7 +126,3 @@ func formatOrDefault(rate, widthBytes, channels int) (sampleRate, bitDepth, chan
 
 	return sampleRate, bitDepth, channelCount
 }
-
-func (s *WyomingSynthesizer) Close() error {
-	return nil
-}

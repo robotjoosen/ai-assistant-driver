@@ -52,6 +52,15 @@ const (
 	msgVoiceAssistantAudio     = 106
 )
 
+// maxFrameLength caps one plaintext frame. The largest real message, a voice audio chunk, is a
+// few kB; a larger length comes from a broken or hostile peer and must not drive an allocation.
+const maxFrameLength = 1 << 20
+
+var (
+	errInvalidPreamble = errors.New("invalid frame preamble, want 0x00 (plaintext)")
+	errFrameTooLarge   = errors.New("frame length over limit")
+)
+
 type pendingRequest struct {
 	responseTypeID uint64
 	responseChan   chan proto.Message
@@ -101,10 +110,6 @@ func newDialer() *net.Dialer {
 func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	if c.apiConn != nil {
-		return nil
-	}
 
 	conn, err := newDialer().Dial("tcp", c.address)
 	if err != nil {
@@ -167,9 +172,17 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
+	if preamble != 0x00 {
+		return nil, fmt.Errorf("%w: got %#x", errInvalidPreamble, preamble)
+	}
+
 	length, err := readUvarint(reader)
 	if err != nil {
 		return nil, err
+	}
+
+	if length > maxFrameLength {
+		return nil, fmt.Errorf("%w: %d bytes, limit %d", errFrameTooLarge, length, maxFrameLength)
 	}
 
 	typeID, err := readUvarint(reader)
@@ -182,7 +195,7 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
-	slog.Debug("received raw message", "preamble", preamble, "typeID", typeID, "length", length)
+	slog.Debug("received raw message", "typeID", typeID, "length", length)
 
 	msg := getMessageForTypeID(typeID)
 	if msg == nil {
@@ -353,21 +366,6 @@ func (c *ESPHomeClient) Hello() error {
 	return nil
 }
 
-func (c *ESPHomeClient) Login(password string) error {
-	slog.Debug("→ Connect (login)")
-
-	_, err := c.sendAndWaitForResponse(&api.ConnectRequest{
-		Password: password,
-	}, msgConnectResponse)
-	if err != nil {
-		slog.Warn("Login failed (continuing anyway)", "error", err)
-		return err
-	}
-
-	slog.Info("Login successful")
-	return nil
-}
-
 func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID uint64) (proto.Message, error) {
 	slog.Debug("→ sending message (waiting)", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 
@@ -435,76 +433,6 @@ func (c *ESPHomeClient) sendWithTypeID(msgTypeID uint64, msg proto.Message) erro
 	return nil
 }
 
-func (c *ESPHomeClient) SendMessage(msgTypeID uint64, msg proto.Message) error {
-	return c.sendWithTypeID(msgTypeID, msg)
-}
-
-func (c *ESPHomeClient) SendMediaPlayerCommand(key uint32, command api.MediaPlayerCommand) error {
-	slog.Debug("→ MediaPlayerCommand", "key", key, "command", command)
-
-	msg := &api.MediaPlayerCommandRequest{
-		Key:        key,
-		HasCommand: true,
-		Command:    command,
-	}
-
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		slog.Error("failed to send MediaPlayerCommand", "error", err)
-		return err
-	}
-
-	slog.Debug("MediaPlayerCommand sent", "key", key, "command", command)
-	return nil
-}
-
-func (c *ESPHomeClient) SendMediaPlayerVolume(key uint32, volume float32) error {
-	slog.Debug("→ MediaPlayerVolume", "key", key, "volume", volume)
-
-	msg := &api.MediaPlayerCommandRequest{
-		Key:       key,
-		HasVolume: true,
-		Volume:    volume,
-	}
-
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		slog.Error("failed to send MediaPlayerVolume", "error", err)
-		return err
-	}
-
-	slog.Debug("MediaPlayerVolume sent", "key", key, "volume", volume)
-	return nil
-}
-
-// SendLightRequest sends a prepared light command to the device.
-func (c *ESPHomeClient) SendLightRequest(msg *api.LightCommandRequest) error {
-	if err := c.SendMessage(msgLightCommandRequest, msg); err != nil {
-		return fmt.Errorf("sending light request: %w", err)
-	}
-
-	return nil
-}
-
-// SendMediaPlayerRequest sends a prepared media player command to the device.
-func (c *ESPHomeClient) SendMediaPlayerRequest(msg *api.MediaPlayerCommandRequest) error {
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		return fmt.Errorf("sending media player request: %w", err)
-	}
-
-	return nil
-}
-
-func (c *ESPHomeClient) sendWithApiConn(msg proto.Message) error {
-	slog.Debug("→ sending via apiConn", "type", proto.MessageName(msg))
-
-	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if err := c.apiConn.Write(msg); err != nil {
-		slog.Error("apiConn write failed", "type", proto.MessageName(msg), "error", err)
-		return err
-	}
-
-	return nil
-}
-
 func formatHex(data []byte) string {
 	const hexChars = "0123456789abcdef"
 	result := make([]byte, len(data)*2)
@@ -560,10 +488,6 @@ func (c *ESPHomeClient) Messages() <-chan proto.Message {
 	return c.msgChan
 }
 
-func (c *ESPHomeClient) Done() <-chan struct{} {
-	return c.stopChan
-}
-
 func (c *ESPHomeClient) ConnectionLost() <-chan struct{} {
 	return c.disconnected
 }
@@ -587,13 +511,11 @@ func (c *ESPHomeClient) Close() error {
 
 	close(c.stopChan)
 
+	// conn stays set: senders read it without the lock, and a closed conn fails their writes.
 	if c.conn != nil {
-		c.conn.Close()
-		c.conn = nil
-	}
-
-	if c.apiConn != nil {
-		c.apiConn = nil
+		if err := c.conn.Close(); err != nil {
+			slog.Debug("closing ESPHome connection", "error", err)
+		}
 	}
 
 	c.wg.Wait()

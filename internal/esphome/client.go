@@ -102,6 +102,7 @@ type Client struct {
 	audioChannel         chan AudioEvent
 	mediaPlayerChannel   chan MediaPlayerEvent
 	commandChannel       chan Command
+	commandsOnce         sync.Once
 	stopChannel          chan struct{}
 	binarySensorEntities map[uint32]string
 	mediaPlayerKey       uint32
@@ -211,8 +212,9 @@ func (c *Client) Connect(ctx context.Context) error {
 	slog.Info("connected to ESPHome device", "address", address)
 	c.connected = true
 
-	go c.handleMessages()
-	go c.handleCommands()
+	go c.handleMessages(esphomeClient)
+	// One reader for all connections: two would race and could send commands out of order.
+	c.commandsOnce.Do(func() { go c.handleCommands() })
 
 	return nil
 }
@@ -264,40 +266,77 @@ func (c *Client) StartReconnectionHandler(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-c.esphomeClient.ConnectionLost():
-				slog.Warn("connection lost, attempting to reconnect")
-				c.mu.Lock()
-				c.connected = false
-				c.esphomeClient = nil
-				c.mu.Unlock()
+			case <-c.connectionLost():
+			}
 
-				if err := c.ConnectWithRetry(ctx); err != nil {
-					slog.Error("reconnection failed", "error", err)
-					return
-				}
-
-				slog.Info("successfully reconnected, re-subscribing to voice assistant")
-				if err := c.SubscribeVoiceAssistant(ctx); err != nil {
-					slog.Error("failed to re-subscribe to voice assistant", "error", err)
-					return
-				}
+			slog.Warn("connection lost, attempting to reconnect")
+			if err := c.reconnect(ctx); err != nil {
+				slog.Error("reconnection failed", "error", err)
+				return
 			}
 		}
 	}()
 }
 
-func (c *Client) handleMessages() {
+// reconnect replaces the lost connection with a subscribed one. A connection that drops before
+// the subscribe goes through is replaced again, until ctx ends.
+func (c *Client) reconnect(ctx context.Context) error {
+	for {
+		c.dropConnection()
+
+		if err := c.ConnectWithRetry(ctx); err != nil {
+			return err
+		}
+
+		slog.Info("successfully reconnected, re-subscribing to voice assistant")
+		err := c.SubscribeVoiceAssistant(ctx)
+		if err == nil {
+			return nil
+		}
+
+		slog.Error("failed to re-subscribe to voice assistant, reconnecting", "error", err)
+	}
+}
+
+func (c *Client) connectionLost() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.esphomeClient.ConnectionLost()
+}
+
+// dropConnection closes the current connection, which also ends its handleMessages goroutine.
+func (c *Client) dropConnection() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.connected = false
+	if c.esphomeClient == nil {
+		return
+	}
+
+	if err := c.esphomeClient.Close(); err != nil {
+		slog.Warn("closing lost ESPHome connection", "error", err)
+	}
+	c.esphomeClient = nil
+}
+
+// handleMessages handles the messages of one connection until it is closed.
+func (c *Client) handleMessages(ec *ESPHomeClient) {
 	for {
 		select {
 		case <-c.stopChannel:
 			return
-		case msg := <-c.esphomeClient.Messages():
-			c.handleMessage(msg)
+		case msg, ok := <-ec.Messages():
+			if !ok {
+				return
+			}
+			c.handleMessage(ec, msg)
 		}
 	}
 }
 
-func (c *Client) handleMessage(msg proto.Message) {
+func (c *Client) handleMessage(ec *ESPHomeClient, msg proto.Message) {
 	if msg == nil {
 		return
 	}
@@ -306,7 +345,7 @@ func (c *Client) handleMessage(msg proto.Message) {
 
 	switch m := msg.(type) {
 	case *api.VoiceAssistantRequest:
-		c.handleVoiceAssistantRequest(m)
+		c.handleVoiceAssistantRequest(ec, m)
 	case *api.VoiceAssistantEventResponse:
 		c.handleVoiceAssistantEvent(m)
 	case *api.VoiceAssistantAudio:
@@ -453,7 +492,8 @@ func (c *Client) handleMediaPlayerState(state *api.MediaPlayerStateResponse) {
 	}
 }
 
-func (c *Client) handleVoiceAssistantRequest(req *api.VoiceAssistantRequest) {
+// handleVoiceAssistantRequest answers on ec, the connection the request came in on.
+func (c *Client) handleVoiceAssistantRequest(ec *ESPHomeClient, req *api.VoiceAssistantRequest) {
 	if req.Start {
 		slog.Info("voice assistant start request received", "conversation_id", req.ConversationId)
 
@@ -462,7 +502,7 @@ func (c *Client) handleVoiceAssistantRequest(req *api.VoiceAssistantRequest) {
 			Error: false,
 		}
 
-		if err := c.esphomeClient.SendMessage(msgVoiceAssistantResponse, response); err != nil {
+		if err := ec.sendWithTypeID(msgVoiceAssistantResponse, response); err != nil {
 			slog.Error("failed to send VoiceAssistantResponse", "error", err)
 			return
 		}
@@ -569,10 +609,8 @@ func (c *Client) processCommand(cmd Command) {
 			payload = p
 		}
 		c.sendSTTEvent(false, payload)
-	case CommandVADStart:
-		c.sendVADEvent(false)
 	case CommandVADEnd:
-		c.sendVADEvent(true)
+		c.sendVADEnd()
 	case CommandTTSStart:
 		var payload TTSEndPayload
 		if p, ok := cmd.Payload.(TTSEndPayload); ok {
@@ -652,7 +690,8 @@ func (c *Client) sendLight(payload LightPayload) {
 		return
 	}
 
-	if err := c.esphomeClient.SendLightRequest(buildLightRequest(payload)); err != nil {
+	req := buildLightRequest(payload)
+	if err := c.esphomeClient.sendWithTypeID(msgLightCommandRequest, req); err != nil {
 		slog.Error("failed to send light command", "error", err)
 	}
 }
@@ -698,7 +737,7 @@ func (c *Client) sendPlayMedia(payload PlayMediaPayload) {
 		return
 	}
 
-	if err := c.esphomeClient.SendMediaPlayerRequest(req); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgMediaPlayerCommandRequest, req); err != nil {
 		slog.Error("failed to send play media", "error", err)
 		return
 	}
@@ -727,7 +766,8 @@ func (c *Client) sendMediaPlayerCommand(payload interface{}, command api.MediaPl
 		return
 	}
 
-	if err := c.esphomeClient.SendMediaPlayerCommand(mpPayload.Key, command); err != nil {
+	req := &api.MediaPlayerCommandRequest{Key: mpPayload.Key, HasCommand: true, Command: command}
+	if err := c.esphomeClient.sendWithTypeID(msgMediaPlayerCommandRequest, req); err != nil {
 		slog.Error("failed to send media player command", "error", err)
 	}
 }
@@ -738,7 +778,8 @@ func (c *Client) sendMediaPlayerVolume(key uint32, volume float32) {
 		return
 	}
 
-	if err := c.esphomeClient.SendMediaPlayerVolume(key, volume); err != nil {
+	req := &api.MediaPlayerCommandRequest{Key: key, HasVolume: true, Volume: volume}
+	if err := c.esphomeClient.sendWithTypeID(msgMediaPlayerCommandRequest, req); err != nil {
 		slog.Error("failed to send media player volume", "error", err)
 	}
 }
@@ -762,24 +803,19 @@ func (c *Client) sendSTTEvent(start bool, payload ...STTEndPayload) {
 
 	slog.Info("sending STT event to ESPHome", "start", start, "has_text", len(payload) > 0 && payload[0].Text != "")
 
-	if err := c.esphomeClient.SendMessage(msgVoiceAssistantEvent, event); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgVoiceAssistantEvent, event); err != nil {
 		slog.Error("failed to send STT event", "error", err)
 	}
 }
 
-func (c *Client) sendVADEvent(vadEnd bool) {
-	eventType := api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_VAD_END
-	if !vadEnd {
-		eventType = api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_VAD_START
-	}
-
+func (c *Client) sendVADEnd() {
 	event := &api.VoiceAssistantEventResponse{
-		EventType: eventType,
+		EventType: api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_VAD_END,
 	}
 
-	slog.Info("sending VAD event to ESPHome", "vad_end", vadEnd)
+	slog.Info("sending VAD end event to ESPHome")
 
-	if err := c.esphomeClient.SendMessage(msgVoiceAssistantEvent, event); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgVoiceAssistantEvent, event); err != nil {
 		slog.Error("failed to send VAD event", "error", err)
 	}
 }
@@ -812,7 +848,7 @@ func (c *Client) sendTTSEvent(start bool, payload ...TTSEndPayload) {
 
 	slog.Info("sending TTS event to ESPHome", "start", start)
 
-	if err := c.esphomeClient.SendMessage(msgVoiceAssistantEvent, event); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgVoiceAssistantEvent, event); err != nil {
 		slog.Error("failed to send TTS event", "error", err)
 	}
 }
@@ -824,7 +860,7 @@ func (c *Client) sendVoiceAssistantEnd() {
 
 	slog.Info("sending voice assistant end event to ESPHome")
 
-	if err := c.esphomeClient.SendMessage(msgVoiceAssistantEvent, event); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgVoiceAssistantEvent, event); err != nil {
 		slog.Error("failed to send voice assistant end event", "error", err)
 	}
 }
@@ -836,7 +872,7 @@ func (c *Client) sendVoiceAssistantStart() {
 
 	slog.Info("sending voice assistant start request to ESPHome")
 
-	if err := c.esphomeClient.SendMessage(msgVoiceAssistantRequest, req); err != nil {
+	if err := c.esphomeClient.sendWithTypeID(msgVoiceAssistantRequest, req); err != nil {
 		slog.Error("failed to send voice assistant start request", "error", err)
 	}
 }

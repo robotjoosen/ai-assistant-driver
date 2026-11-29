@@ -98,8 +98,6 @@ func (c *Client) WriteEvent(event *Event, payload []byte) error {
 		}
 	}
 
-	c.conn.SetReadDeadline(time.Time{})
-
 	slog.Debug("event written successfully", "type", event.Type)
 
 	return nil
