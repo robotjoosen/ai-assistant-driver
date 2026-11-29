@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -16,6 +16,8 @@ const (
 )
 
 type Client struct {
+	// mu guards latitude and longitude, which the first successful detection fills in.
+	mu          sync.Mutex
 	latitude    float64
 	longitude   float64
 	client      *http.Client
@@ -55,7 +57,8 @@ type Hourly struct {
 	Temperature        float64 `json:"temperature"`
 	WeatherCode        int     `json:"weather_code"`
 	WeatherDescription string  `json:"weather_description"`
-	Precipitation      float64 `json:"precipitation"`
+	// PrecipitationProbability is the chance of precipitation in percent.
+	PrecipitationProbability float64 `json:"precipitation_probability"`
 }
 
 type Daily struct {
@@ -82,49 +85,71 @@ func NewClient(latitude, longitude float64) *Client {
 }
 
 func (c *Client) GetWeather(ctx context.Context) (*WeatherData, error) {
-	if c.latitude == 0 && c.longitude == 0 {
-		lat, lon, err := c.detectLocation(ctx)
-		if err != nil {
-			slog.Warn("failed to detect location, using defaults", "error", err)
-			c.latitude = 52.52
-			c.longitude = 13.41
-		} else {
-			c.latitude = lat
-			c.longitude = lon
-		}
+	lat, lon, err := c.location(ctx)
+	if err != nil {
+		return nil, err
 	}
 
-	return c.fetchWeather(ctx)
+	return c.fetchWeather(ctx, lat, lon)
+}
+
+// location returns the configured coordinates, or detects them from the public IP address.
+// Only a successful detection is kept, so a failure at boot is retried on the next call.
+func (c *Client) location(ctx context.Context) (float64, float64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.latitude != 0 || c.longitude != 0 {
+		return c.latitude, c.longitude, nil
+	}
+
+	lat, lon, err := c.detectLocation(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("failed to detect location; set WEATHER_LATITUDE and WEATHER_LONGITUDE: %w", err)
+	}
+
+	c.latitude, c.longitude = lat, lon
+
+	return lat, lon, nil
 }
 
 func (c *Client) detectLocation(ctx context.Context) (float64, float64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.locationURL, nil)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("failed to create location request: %w", err)
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("failed to request location: %w", err)
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return 0, 0, fmt.Errorf("location service answered status %d", resp.StatusCode)
+	}
+
 	var result struct {
-		Lat float64 `json:"lat"`
-		Lon float64 `json:"lon"`
+		Status string  `json:"status"`
+		Lat    float64 `json:"lat"`
+		Lon    float64 `json:"lon"`
 	}
 
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return 0, 0, err
+		return 0, 0, fmt.Errorf("failed to parse location: %w", err)
+	}
+
+	if result.Status != "success" {
+		return 0, 0, fmt.Errorf("location service answered status %q", result.Status)
 	}
 
 	return result.Lat, result.Lon, nil
 }
 
-func (c *Client) fetchWeather(ctx context.Context) (*WeatherData, error) {
+func (c *Client) fetchWeather(ctx context.Context, lat, lon float64) (*WeatherData, error) {
 	url := fmt.Sprintf(
 		"%s?latitude=%.4f&longitude=%.4f&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day,uv_index&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=7",
-		c.forecastURL, c.latitude, c.longitude,
+		c.forecastURL, lat, lon,
 	)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -143,6 +168,17 @@ func (c *Client) fetchWeather(ctx context.Context) (*WeatherData, error) {
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	if resp.StatusCode != http.StatusOK {
+		var apiErr struct {
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(body, &apiErr) == nil && apiErr.Reason != "" {
+			return nil, fmt.Errorf("weather service answered status %d: %s", resp.StatusCode, apiErr.Reason)
+		}
+
+		return nil, fmt.Errorf("weather service answered status %d", resp.StatusCode)
+	}
+
 	var raw struct {
 		Latitude  float64 `json:"latitude"`
 		Longitude float64 `json:"longitude"`
@@ -159,10 +195,10 @@ func (c *Client) fetchWeather(ctx context.Context) (*WeatherData, error) {
 			UVIndex             float64 `json:"uv_index"`
 		} `json:"current"`
 		Hourly struct {
-			Time          []string  `json:"time"`
-			Temperature   []float64 `json:"temperature_2m"`
-			WeatherCode   []int     `json:"weather_code"`
-			Precipitation []float64 `json:"precipitation_probability"`
+			Time                     []string  `json:"time"`
+			Temperature              []float64 `json:"temperature_2m"`
+			WeatherCode              []int     `json:"weather_code"`
+			PrecipitationProbability []float64 `json:"precipitation_probability"`
 		} `json:"hourly"`
 		Daily struct {
 			Time             []string  `json:"time"`
@@ -199,17 +235,23 @@ func (c *Client) fetchWeather(ctx context.Context) (*WeatherData, error) {
 		},
 	}
 
-	for i := 0; i < len(raw.Hourly.Time) && i < 24; i++ {
+	// The series are parallel arrays; a short one must not index out of range.
+	hours := min(24, len(raw.Hourly.Time), len(raw.Hourly.Temperature), len(raw.Hourly.WeatherCode),
+		len(raw.Hourly.PrecipitationProbability))
+	for i := range hours {
 		weather.Hourly = append(weather.Hourly, Hourly{
-			Time:               raw.Hourly.Time[i],
-			Temperature:        raw.Hourly.Temperature[i],
-			WeatherCode:        raw.Hourly.WeatherCode[i],
-			WeatherDescription: getWeatherDescription(raw.Hourly.WeatherCode[i]),
-			Precipitation:      raw.Hourly.Precipitation[i],
+			Time:                     raw.Hourly.Time[i],
+			Temperature:              raw.Hourly.Temperature[i],
+			WeatherCode:              raw.Hourly.WeatherCode[i],
+			WeatherDescription:       getWeatherDescription(raw.Hourly.WeatherCode[i]),
+			PrecipitationProbability: raw.Hourly.PrecipitationProbability[i],
 		})
 	}
 
-	for i := 0; i < len(raw.Daily.Time); i++ {
+	days := min(len(raw.Daily.Time), len(raw.Daily.TemperatureMax), len(raw.Daily.TemperatureMin),
+		len(raw.Daily.WeatherCode), len(raw.Daily.PrecipitationSum), len(raw.Daily.Sunrise),
+		len(raw.Daily.Sunset))
+	for i := range days {
 		weather.Daily = append(weather.Daily, Daily{
 			Date:               raw.Daily.Time[i],
 			TemperatureMax:     raw.Daily.TemperatureMax[i],
