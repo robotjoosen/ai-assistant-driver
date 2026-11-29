@@ -134,13 +134,7 @@ func newHistoryManager(cfg *config.Config, llmClient llm.Client) (*history.Conve
 }
 
 func newNativeTools(cfg *config.Config) []llm.Tool {
-	openwrtClient := openwrt.NewClient(
-		cfg.OpenWrt.Host,
-		cfg.OpenWrt.Port,
-		cfg.OpenWrt.Username,
-		cfg.OpenWrt.Password,
-	)
-	openwrt.Register(openwrtClient)
+	openwrt.Register()
 
 	weatherClient := weather.NewClient(
 		cfg.Weather.Latitude,
