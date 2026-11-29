@@ -268,20 +268,32 @@ func (c *Client) StartReconnectionHandler(ctx context.Context) {
 			}
 
 			slog.Warn("connection lost, attempting to reconnect")
-			c.dropConnection()
-
-			if err := c.ConnectWithRetry(ctx); err != nil {
+			if err := c.reconnect(ctx); err != nil {
 				slog.Error("reconnection failed", "error", err)
-				return
-			}
-
-			slog.Info("successfully reconnected, re-subscribing to voice assistant")
-			if err := c.SubscribeVoiceAssistant(ctx); err != nil {
-				slog.Error("failed to re-subscribe to voice assistant", "error", err)
 				return
 			}
 		}
 	}()
+}
+
+// reconnect replaces the lost connection with a subscribed one. A connection that drops before
+// the subscribe goes through is replaced again, until ctx ends.
+func (c *Client) reconnect(ctx context.Context) error {
+	for {
+		c.dropConnection()
+
+		if err := c.ConnectWithRetry(ctx); err != nil {
+			return err
+		}
+
+		slog.Info("successfully reconnected, re-subscribing to voice assistant")
+		err := c.SubscribeVoiceAssistant(ctx)
+		if err == nil {
+			return nil
+		}
+
+		slog.Error("failed to re-subscribe to voice assistant, reconnecting", "error", err)
+	}
 }
 
 func (c *Client) connectionLost() <-chan struct{} {

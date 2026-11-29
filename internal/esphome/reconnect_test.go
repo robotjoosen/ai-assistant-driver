@@ -269,3 +269,20 @@ func TestClient_ReconnectsAfterDeviceDisconnects(t *testing.T) {
 
 	waitUntil(t, "the old connection is closed", old.isClosed)
 }
+
+// A connection that drops right after connecting can make the re-subscribe fail. The handler
+// must keep going and reconnect again instead of giving up.
+func TestClient_KeepsReconnectingWhenResubscribeFails(t *testing.T) {
+	device := newFakeDevice(t)
+	_, first := startSubscribedClient(t, device)
+
+	const drops = 100
+	device.flaky.Store(drops)
+	first.mustReset(t)
+
+	for range drops {
+		device.next(t)
+	}
+
+	device.next(t).waitFor(t, &api.SubscribeVoiceAssistantRequest{})
+}
