@@ -326,3 +326,51 @@ func TestController_PlaybackTimeoutWaitsForTheAudioToFinish(t *testing.T) {
 		})
 	}
 }
+
+func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
+	const (
+		chunkAudio = 300 * time.Millisecond
+		margin     = 50 * time.Millisecond
+	)
+
+	// 22050 samples a second, 2 bytes each.
+	audio := tts.Audio{PCM: make([]byte, 22050*2*3/10), SampleRate: 22050, BitDepth: 16, Channels: 1}
+	reply := longReply + " The day after that the sun returns and the wind turns round to the south east."
+
+	commands := make(chan esphome.Command, 32)
+	c := New(Config{
+		ChunkedTTS:      true,
+		PlaybackTimeout: margin,
+		TTSSynthesizer:  fakeSynthesizer{audio: audio},
+		WAVServer:       &syncWAVServer{},
+		StoragePath:     t.TempDir(),
+	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
+	c.phase = PhaseThinking
+	c.llmResponse = reply
+
+	started := time.Now()
+	c.handleReplyStart()
+	t.Cleanup(c.endChunks)
+	t.Cleanup(c.stopPlaybackTimer)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_PLAYING"))
+	for range 2 {
+		c.handleChunk(nextChunk(t, c))
+	}
+
+	if got := len(playMediaCommands(takeCommands(commands))); got != 2 {
+		t.Fatalf("%d chunks queued, want 2", got)
+	}
+
+	// Three pieces of audio play back to back, so the timeout may not fire before all three end.
+	earliest := started.Add(3*chunkAudio + margin)
+	select {
+	case <-c.playbackTimer.C:
+		if fired := time.Now(); fired.Before(earliest) {
+			t.Errorf("the timeout fired %v after the reply started, before the queued audio ended (%v)",
+				fired.Sub(started), earliest.Sub(started))
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the timeout never fired")
+	}
+}

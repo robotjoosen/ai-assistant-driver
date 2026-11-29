@@ -239,13 +239,24 @@ func (c *Controller) stopPlaybackTimer() {
 		c.playbackTimer.Stop()
 		c.playbackTimer = nil
 	}
+
+	c.playbackEndsAt = time.Time{}
 }
 
 // armPlaybackTimer starts the fallback that ends playback when the media player never reports
-// idle. It allows for the audio to play, so a long reply is not cut off by the timeout.
+// idle. Audio is queued behind what is already playing, so the timer allows for all of it and a
+// long chunked reply is not cut off mid-speech.
 func (c *Controller) armPlaybackTimer(audio time.Duration) {
-	c.stopPlaybackTimer()
-	c.playbackTimer = time.NewTimer(audio + c.config.PlaybackTimeout)
+	start := time.Now()
+	if c.playbackEndsAt.After(start) {
+		start = c.playbackEndsAt
+	}
+	c.playbackEndsAt = start.Add(audio)
+
+	if c.playbackTimer != nil {
+		c.playbackTimer.Stop()
+	}
+	c.playbackTimer = time.NewTimer(time.Until(c.playbackEndsAt) + c.config.PlaybackTimeout)
 }
 
 func (c *Controller) handlePlaybackTimeout() {

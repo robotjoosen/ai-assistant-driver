@@ -102,6 +102,8 @@ type Controller struct {
 	// phaseTimer bounds the listening and thinking phases.
 	phaseTimer    *time.Timer
 	playbackTimer *time.Timer
+	// playbackEndsAt is when the audio handed to the device so far ends, if it plays without gaps.
+	playbackEndsAt time.Time
 
 	chunkCancel          context.CancelFunc
 	chunkResults         chan chunkResult
