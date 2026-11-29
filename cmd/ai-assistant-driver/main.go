@@ -13,6 +13,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/chat"
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
+	"github.com/robotjoosen/ai-assistant-driver/internal/http"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/light"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
@@ -90,7 +91,7 @@ func main() {
 		fail(err)
 	}
 
-	httpServer := newHTTPServer(cfg)
+	httpServer := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
 
 	inbox := agent.NewChannelInbox(inboxSize)
 
@@ -115,8 +116,6 @@ func main() {
 		esphomeClient.Commands(),
 		esphomeClient.MediaPlayerKey,
 	)
-
-	httpServer.SetController(ctrl)
 
 	nativeTools := newNativeTools(cfg)
 	nativeTools = append(nativeTools, volume.NewTools(ctrl)...)

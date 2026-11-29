@@ -46,8 +46,6 @@ type ErrorEvent struct {
 }
 
 var (
-	ErrNotIdle          = fmt.Errorf("controller not in idle state")
-	ErrInvalidPhase     = fmt.Errorf("invalid phase for operation")
 	ErrControllerNotSet = fmt.Errorf("controller not configured")
 	ErrNoMediaPlayer    = errors.New("the device's media player is not known yet")
 	ErrNoLight          = errors.New("the device's light is not known yet")
@@ -94,9 +92,6 @@ type ConversationalConfig struct {
 
 // status is what other goroutines may read of the controller.
 type status struct {
-	phase       Phase
-	transcript  string
-	llmResponse string
 	volume      float32
 	muted       bool
 	playerKnown bool
@@ -237,9 +232,6 @@ func (c *Controller) Run(ctx context.Context) {
 
 		c.drainAnnouncements()
 		c.published.Store(&status{
-			phase:       c.phase,
-			transcript:  c.transcript,
-			llmResponse: c.llmResponse,
 			volume:      c.volume,
 			muted:       c.muted,
 			playerKnown: c.playerKnown,
@@ -307,50 +299,12 @@ func (c *Controller) finishPlayback() {
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
-// CurrentPhase, CurrentTranscript and CurrentLLMResponse are safe to call from any goroutine.
-// They report the state after the last event Run handled.
-func (c *Controller) CurrentPhase() Phase {
-	return c.snapshot().phase
-}
-
-func (c *Controller) CurrentTranscript() string {
-	return c.snapshot().transcript
-}
-
-func (c *Controller) CurrentLLMResponse() string {
-	return c.snapshot().llmResponse
-}
-
 // Volume reports the speaker volume (0 to 1) and mute state the device last sent. known is false
 // until the device has sent its media player state.
 func (c *Controller) Volume() (level float32, muted, known bool) {
 	s := c.snapshot()
 
 	return s.volume, s.muted, s.playerKnown
-}
-
-func (c *Controller) TriggerListening() error {
-	if phase := c.snapshot().phase; phase != PhaseIdle {
-		return fmt.Errorf("%w: current phase is %s, expected %s", ErrNotIdle, phase, PhaseIdle)
-	}
-	slog.Info("triggering listening mode")
-	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantStart}
-	return nil
-}
-
-func (c *Controller) TriggerTTS(text string) error {
-	if phase := c.snapshot().phase; phase != PhaseIdle && phase != PhaseReply {
-		return fmt.Errorf("%w: cannot trigger TTS in %s phase", ErrInvalidPhase, phase)
-	}
-	slog.Info("triggering TTS", "text", text)
-
-	audio, err := c.config.TTSSynthesizer.Synthesize(context.Background(), text)
-	if err != nil {
-		return fmt.Errorf("TTS synthesis failed: %w", err)
-	}
-
-	slog.Info("TTS synthesized successfully", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
-	return nil
 }
 
 func (c *Controller) SetVolume(level float32) error {

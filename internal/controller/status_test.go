@@ -35,9 +35,7 @@ func TestController_StatusIsReadableWhileRunning(t *testing.T) {
 			case <-done:
 				return
 			default:
-				c.CurrentPhase()
-				c.CurrentTranscript()
-				c.CurrentLLMResponse()
+				c.Volume()
 			}
 		}
 	}()

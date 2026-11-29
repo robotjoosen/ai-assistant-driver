@@ -10,7 +10,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/config"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
-	"github.com/robotjoosen/ai-assistant-driver/internal/http"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm/ollama"
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
@@ -101,13 +100,6 @@ func redactedURL(raw string) string {
 	}
 
 	return parsed.Redacted()
-}
-
-func newHTTPServer(cfg *config.Config) *http.Server {
-	server := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
-	server.SetAPIKey(cfg.API.APIKey)
-
-	return server
 }
 
 func newTTSSynthesizer(cfg *config.Config) (tts.Synthesizer, error) {
