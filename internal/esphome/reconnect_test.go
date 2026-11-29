@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -285,4 +286,46 @@ func TestClient_KeepsReconnectingWhenResubscribeFails(t *testing.T) {
 	}
 
 	device.next(t).waitFor(t, &api.SubscribeVoiceAssistantRequest{})
+}
+
+// Back-to-back commands must reach the device in the order they were sent, also after reconnects.
+func TestClient_CommandsKeepOrderAcrossReconnects(t *testing.T) {
+	device := newFakeDevice(t)
+	client, first := startSubscribedClient(t, device)
+
+	first.mustReset(t)
+
+	second := device.next(t)
+	second.waitFor(t, &api.SubscribeVoiceAssistantRequest{})
+	second.mustReset(t)
+
+	current := device.next(t)
+	current.waitFor(t, &api.SubscribeVoiceAssistantRequest{})
+
+	const count = 200
+	go func() {
+		for i := range count {
+			client.Commands() <- Command{Type: CommandSTTEnd, Payload: STTEndPayload{Text: strconv.Itoa(i)}}
+		}
+	}()
+
+	deadline := time.After(deviceWait)
+	for want := 0; want < count; {
+		select {
+		case msg, ok := <-current.received:
+			if !ok {
+				t.Fatal("connection closed before all commands arrived")
+			}
+			event, isEvent := msg.(*api.VoiceAssistantEventResponse)
+			if !isEvent || len(event.Data) == 0 {
+				continue
+			}
+			if got := event.Data[0].Value; got != strconv.Itoa(want) {
+				t.Fatalf("command %d arrived as %s: commands were reordered", want, got)
+			}
+			want++
+		case <-deadline:
+			t.Fatalf("timed out after %d of %d commands", want, count)
+		}
+	}
 }

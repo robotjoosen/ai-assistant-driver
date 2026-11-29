@@ -102,6 +102,7 @@ type Client struct {
 	audioChannel         chan AudioEvent
 	mediaPlayerChannel   chan MediaPlayerEvent
 	commandChannel       chan Command
+	commandsOnce         sync.Once
 	stopChannel          chan struct{}
 	binarySensorEntities map[uint32]string
 	mediaPlayerKey       uint32
@@ -212,7 +213,8 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.connected = true
 
 	go c.handleMessages(esphomeClient)
-	go c.handleCommands()
+	// One reader for all connections: two would race and could send commands out of order.
+	c.commandsOnce.Do(func() { go c.handleCommands() })
 
 	return nil
 }
