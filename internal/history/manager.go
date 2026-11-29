@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,9 @@ type Storage struct {
 }
 
 type ConversationManager struct {
+	// saveMu makes saves take turns: they share one temp file, and a later save must not
+	// write an older snapshot over a newer one.
+	saveMu      sync.Mutex
 	mu          sync.RWMutex
 	buffer      []Message
 	summary     string
@@ -92,15 +96,9 @@ func (m *ConversationManager) AddMessageFrom(origin, transcript, response string
 	m.totalCount++
 	triggerSummarize := m.totalCount%10 == 0 && m.aiClient != nil
 
-	storage := Storage{
-		Summary:           m.summary,
-		Messages:          m.buffer,
-		TotalMessageCount: m.totalCount,
-	}
-
 	m.mu.Unlock()
 
-	if err := m.saveInternal(storage); err != nil {
+	if err := m.save(); err != nil {
 		slog.Error("failed to save conversation history", "error", err)
 	}
 
@@ -190,21 +188,18 @@ func (m *ConversationManager) summarize() {
 }
 
 func (m *ConversationManager) save() error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+
 	m.mu.RLock()
 	storage := Storage{
 		Summary:           m.summary,
-		Messages:          m.buffer,
+		Messages:          slices.Clone(m.buffer),
 		TotalMessageCount: m.totalCount,
 	}
 	m.mu.RUnlock()
-	return m.saveInternal(storage)
-}
 
-func (m *ConversationManager) saveInternal(storage Storage) error {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if err := os.MkdirAll(m.storagePath, 0755); err != nil {
+	if err := os.MkdirAll(m.storagePath, 0o700); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
 
@@ -214,7 +209,7 @@ func (m *ConversationManager) saveInternal(storage Storage) error {
 	}
 
 	tempPath := filepath.Join(m.storagePath, "conversation_history.tmp")
-	if err := os.WriteFile(tempPath, data, 0644); err != nil {
+	if err := os.WriteFile(tempPath, data, 0o600); err != nil {
 		return fmt.Errorf("failed to write temp file: %w", err)
 	}
 

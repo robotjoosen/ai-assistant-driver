@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -387,5 +388,75 @@ func TestLoad_FileWithoutOriginStillLoads(t *testing.T) {
 
 	if mgr.buffer[0].Origin != "" || mgr.buffer[0].Transcript != "Hello" {
 		t.Errorf("unexpected loaded message: %+v", mgr.buffer[0])
+	}
+}
+
+func TestConversationManager_ConcurrentSavesKeepFileValid(t *testing.T) {
+	const writers = 50
+
+	for round := 0; round < 20; round++ {
+		dir := t.TempDir()
+
+		mgr, err := NewConversationManager(dir, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		for i := 0; i < writers; i++ {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				mgr.AddMessageFrom("voice", "question", "answer")
+			}()
+			go func() {
+				defer wg.Done()
+				if err := mgr.save(); err != nil {
+					t.Errorf("save: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+
+		reloaded, err := NewConversationManager(dir, nil)
+		if err != nil {
+			t.Fatalf("unexpected error on reload: %v", err)
+		}
+
+		if reloaded.totalCount != writers {
+			t.Fatalf("round %d: reloaded totalCount = %d, want %d", round, reloaded.totalCount, writers)
+		}
+	}
+}
+
+func TestConversationManager_HistoryIsPrivate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "history")
+
+	mgr, err := NewConversationManager(dir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	mgr.AddMessageFrom("ssh:abc", "secret", "reply")
+
+	tests := []struct {
+		name string
+		path string
+		want os.FileMode
+	}{
+		{"directory", dir, 0o700},
+		{"file", filepath.Join(dir, "conversation_history.json"), 0o600},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := os.Stat(tt.path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+
+			if got := info.Mode().Perm(); got != tt.want {
+				t.Errorf("mode = %o, want %o", got, tt.want)
+			}
+		})
 	}
 }
