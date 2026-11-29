@@ -32,12 +32,7 @@ func (c *Controller) handleStopRequest() {
 	switch c.phase {
 	case PhaseListening:
 		slog.Info("device asked to stop while listening, ending the voice session")
-
-		if err := c.config.STT.Close(); err != nil {
-			slog.Error("failed to close STT connection", "error", err)
-		}
-
-		c.endSession()
+		c.abortListening()
 	case PhaseThinking:
 		slog.Debug("ignoring stop request while a reply is pending")
 	}
@@ -58,10 +53,7 @@ func (c *Controller) handleAudioEvent(audio esphome.AudioEvent) {
 
 	if err := transcriber.SendAudio(audio.Data); err != nil {
 		slog.Error("failed to send audio to transcriber, ending the voice session", "error", err)
-		if err := transcriber.Close(); err != nil {
-			slog.Error("failed to close STT connection", "error", err)
-		}
-		c.endSession()
+		c.abortListening()
 		return
 	}
 
@@ -95,6 +87,10 @@ func (c *Controller) handleListeningStart() {
 	}
 
 	c.phase = PhaseListening
+	// Without this bound a device that drops off mid-utterance would leave the phase stuck,
+	// and every later wake word would be ignored.
+	c.stopPhaseTimer()
+	c.phaseTimer = time.NewTimer(c.config.ReplyTimeout)
 	slog.Info("listening phase started")
 
 	c.commands <- esphome.Command{Type: esphome.CommandSTTStart}
@@ -118,10 +114,7 @@ func (c *Controller) handleListeningEnd() {
 	c.sttMs = time.Since(sttStarted)
 	if err != nil {
 		slog.Error("error receiving transcript", "error", err)
-		if err := transcriber.Close(); err != nil {
-			slog.Error("failed to close STT connection", "error", err)
-		}
-		c.endSession()
+		c.abortListening()
 		return
 	}
 
@@ -176,7 +169,8 @@ func (c *Controller) handleThinkingStart() {
 	c.inboxPutAt = time.Now()
 	c.phase = PhaseThinking
 	c.pendingID = msg.ID
-	c.thinkingTimer = time.NewTimer(c.config.ReplyTimeout)
+	c.stopPhaseTimer()
+	c.phaseTimer = time.NewTimer(c.config.ReplyTimeout)
 	slog.Info("thinking phase started", "id", msg.ID, "transcript", c.transcript)
 }
 
@@ -189,7 +183,7 @@ func (c *Controller) handleReply(reply agent.Reply) {
 	}
 
 	c.replyReceivedAt = time.Now()
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 
 	if reply.Text == "" {
 		slog.Error("no response from LLM")
@@ -204,29 +198,31 @@ func (c *Controller) handleReply(reply agent.Reply) {
 	c.handleReplyStart()
 }
 
-func (c *Controller) handleThinkingTimeout() {
-	c.thinkingTimer = nil
+func (c *Controller) handlePhaseTimeout() {
+	c.phaseTimer = nil
 
-	if c.phase != PhaseThinking {
-		return
+	switch c.phase {
+	case PhaseListening:
+		slog.Warn("listening did not end in time, ending the voice session", "timeout", c.config.ReplyTimeout)
+		c.abortListening()
+	case PhaseThinking:
+		slog.Warn("timed out waiting for the agent's reply", "id", c.pendingID)
+		c.endSession()
 	}
-
-	slog.Warn("timed out waiting for the agent's reply", "id", c.pendingID)
-	c.endSession()
 }
 
-func (c *Controller) thinkingTimeout() <-chan time.Time {
-	if c.thinkingTimer == nil {
+func (c *Controller) phaseTimeout() <-chan time.Time {
+	if c.phaseTimer == nil {
 		return nil
 	}
 
-	return c.thinkingTimer.C
+	return c.phaseTimer.C
 }
 
-func (c *Controller) stopThinkingTimer() {
-	if c.thinkingTimer != nil {
-		c.thinkingTimer.Stop()
-		c.thinkingTimer = nil
+func (c *Controller) stopPhaseTimer() {
+	if c.phaseTimer != nil {
+		c.phaseTimer.Stop()
+		c.phaseTimer = nil
 	}
 }
 
@@ -265,7 +261,7 @@ func (c *Controller) handlePlaybackTimeout() {
 }
 
 func (c *Controller) reset() {
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 	c.stopPlaybackTimer()
 	c.phase = PhaseIdle
 	c.pendingID = ""
@@ -275,6 +271,15 @@ func (c *Controller) reset() {
 	c.sttMs = 0
 	c.inboxPutAt = time.Time{}
 	c.replyReceivedAt = time.Time{}
+}
+
+// abortListening closes the speech-to-text stream and ends the session.
+func (c *Controller) abortListening() {
+	if err := c.config.STT.Close(); err != nil {
+		slog.Error("failed to close STT connection", "error", err)
+	}
+
+	c.endSession()
 }
 
 // endSession returns to idle and tells the device the run is over.
@@ -288,7 +293,7 @@ func (c *Controller) handleReplyStart() {
 		return
 	}
 
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 	c.pendingID = ""
 	slog.Info("reply phase started")
 

@@ -49,8 +49,8 @@ type RGB struct {
 	B int
 }
 
-// DefaultReplyTimeout is how long the controller waits for the agent's reply
-// when Config.ReplyTimeout is not set.
+// DefaultReplyTimeout bounds the listening phase and the wait for the agent's reply when
+// Config.ReplyTimeout is not set.
 const DefaultReplyTimeout = 3 * time.Minute
 
 // DefaultPlaybackTimeout is how long the controller waits for the media player to report
@@ -98,8 +98,9 @@ type Controller struct {
 	muted        bool
 	playerKnown  bool
 
-	pendingID     string
-	thinkingTimer *time.Timer
+	pendingID string
+	// phaseTimer bounds the listening and thinking phases.
+	phaseTimer    *time.Timer
 	playbackTimer *time.Timer
 
 	chunkCancel          context.CancelFunc
@@ -201,8 +202,8 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleChunk(res)
 		case <-c.speakerStops:
 			c.handleSpeakerStop()
-		case <-c.thinkingTimeout():
-			c.handleThinkingTimeout()
+		case <-c.phaseTimeout():
+			c.handlePhaseTimeout()
 		case <-c.playbackTimeout():
 			c.handlePlaybackTimeout()
 		case text := <-c.announceRequests:

@@ -213,7 +213,7 @@ func TestController_DeliveredReplyIsSpoken(t *testing.T) {
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
 	}
-	if c.thinkingTimer != nil {
+	if c.phaseTimer != nil {
 		t.Error("thinking timer still set after reply")
 	}
 }
@@ -313,6 +313,38 @@ waitForEnd:
 	if hasCommand(drainCommands(commands), esphome.CommandTTSStart) {
 		t.Error("late reply was spoken")
 	}
+}
+
+func TestController_ListeningWithoutAudioTimesOut(t *testing.T) {
+	commands := make(chan esphome.Command, 16)
+	transcriber := &fakeTranscriber{}
+	c := New(Config{
+		STT:          transcriber,
+		Inbox:        &fakeInbox{},
+		ReplyTimeout: 10 * time.Millisecond,
+	}, nil, nil, nil, commands, nil)
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+	if c.phase != PhaseListening {
+		t.Fatalf("phase = %v, want %v", c.phase, PhaseListening)
+	}
+
+	stop := runController(c)
+	waitForEnd(t, commands)
+	stop()
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if transcriber.closed != 1 {
+		t.Errorf("transcriber closed %d times, want 1", transcriber.closed)
+	}
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+	if c.phase != PhaseListening {
+		t.Errorf("phase after the next wake word = %v, want %v", c.phase, PhaseListening)
+	}
+	c.stopPhaseTimer()
 }
 
 func spokenReplyController(t *testing.T, playbackTimeout time.Duration) (*Controller, chan esphome.Command, *fakeWAVServer) {
@@ -578,7 +610,7 @@ func TestController_NoVoiceTimingWithoutSpokenReply(t *testing.T) {
 		{"stale_reply", func(c *Controller) {
 			c.handleReply(agent.Reply{InReplyTo: "some-other-message", Text: "stale"})
 		}},
-		{"reply_timeout", func(c *Controller) { c.handleThinkingTimeout() }},
+		{"reply_timeout", func(c *Controller) { c.handlePhaseTimeout() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
