@@ -159,6 +159,19 @@ func TestController_IdleBeforeNextChunkKeepsSessionOpen(t *testing.T) {
 	}
 }
 
+func TestController_IdleBeforePlaybackStartsDoesNotReplaceTheFirstSentence(t *testing.T) {
+	c, commands, _ := chunkedController(t, longReply)
+	takeCommands(commands)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+	c.handleChunk(nextChunk(t, c))
+
+	queued := playMediaCommands(takeCommands(commands))
+	if len(queued) != 1 || !queued[0].Enqueue {
+		t.Fatalf("expected the second sentence to be enqueued behind the first, got %+v", queued)
+	}
+}
+
 func TestController_FailedChunkEndsSessionWhenPlayerIsIdle(t *testing.T) {
 	c, commands, server := chunkedController(t, longReply)
 	takeCommands(commands)

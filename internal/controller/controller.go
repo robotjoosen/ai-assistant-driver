@@ -247,13 +247,13 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 		return
 	}
 
-	c.playerIdle = true
-
 	if !c.playbackSeen {
 		slog.Debug("ignoring media player idle before playback started")
 
 		return
 	}
+
+	c.playerIdle = true
 
 	if c.chunking() && !c.chunksDone {
 		slog.Info("media player idle while more of the reply is coming")
