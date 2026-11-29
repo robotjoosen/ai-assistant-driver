@@ -414,6 +414,9 @@ All timing lines are `Info` level and carry ids, channel names, counts and milli
   whether it returned text.
 - `tool batch`: one line per tool run. `round` matches the `llm call` that requested it, `count`
   is the number of tools run.
+- `audio fetched by device`: one line per audio file the device downloads from the daemon, written
+  when the download ends. `duration_ms` is the download time; the line's time minus `duration_ms`
+  is when the device asked. The gap from `serving audio` to that moment is the device's reaction time.
 - `vad ended`: one line per voice turn when the voice detector ends it. `reason` is `silence` (a
   pause of `VAD_MIN_SILENCE_MS`), `max_speech` (20 s) or `no_speech` (8 s without hearing speech),
   next to `audio_ms`, `speech_ms`, `silent_ms`, `noise_floor` and `threshold`. A `no_speech` turn

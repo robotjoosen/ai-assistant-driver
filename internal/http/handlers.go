@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"time"
 
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 )
@@ -26,7 +27,11 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "audio/wav")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%s", filename))
+
+	// The line is written when the download ends; its time minus duration_ms is when the device asked.
+	started := time.Now()
 	http.ServeFile(w, r, filePath)
+	slog.Info("audio fetched by device", "duration_ms", time.Since(started).Milliseconds())
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
