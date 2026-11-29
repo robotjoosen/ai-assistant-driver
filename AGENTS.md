@@ -246,6 +246,7 @@ func TestAudioProcessor_RejectsInvalidSampleRate(t *testing.T) {
 │   └── ai-assistant-driver/   # Main application entry point
 ├── deploy/
 │   └── wyoming-moonshine/     # Wyoming speech-to-text server around Moonshine
+├── docs/benchmarks/           # Recorded voice benchmark runs and what they showed
 ├── internal/
 │   ├── agent/                 # Inbox/outbox agent and channel router
 │   ├── chat/                  # SSH chat channel: unix socket server and `chat` client
@@ -256,6 +257,8 @@ func TestAudioProcessor_RejectsInvalidSampleRate(t *testing.T) {
 │   └── whisper/               # Speech to text bridge
 ├── pkg/                       # Reusable packages (if any)
 ├── testdata/                  # Test fixtures and data
+├── tools/
+│   └── voice-benchmark/       # Speaks 12 fixed questions to the device and measures the round trip
 ├── .env.example               # Example environment variables
 ├── go.mod
 ├── go.sum
@@ -421,6 +424,15 @@ All timing lines are `Info` level and carry ids, channel names, counts and milli
   pause of `VAD_MIN_SILENCE_MS`), `max_speech` (20 s) or `no_speech` (8 s without hearing speech),
   next to `audio_ms`, `speech_ms`, `silent_ms`, `noise_floor` and `threshold`. A `no_speech` turn
   with `speech_ms=0` that still has a transcript means the noise floor was too high to hear it.
+
+### Measuring the whole round trip
+
+[tools/voice-benchmark](./tools/voice-benchmark/README.md) speaks a fixed list of questions to the
+real device with the Mac's `say`, records the room, and joins the daemon log, the conversation
+history and the recording. It reports `perceived` (the end of the question to the first sound of the
+reply) and checks the audio by transcribing the recording again. Use it to compare settings; the
+reference run and its numbers are in [docs/benchmarks](./docs/benchmarks/README.md). Do not set the
+device speaker to 100% while it runs: that made the device's microphone noisy.
 
 ### Knobs to try
 

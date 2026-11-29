@@ -1,0 +1,323 @@
+{
+ "run": {
+  "date": "2026-11-29",
+  "mac_volume": 55,
+  "device_volume": 1.0
+ },
+ "settings": {
+  "LLM_MODEL": "gemma4",
+  "LLM_URL": "https://ollama.com",
+  "STT_PORT": "10301",
+  "VAD_MIN_SILENCE_MS": "600",
+  "TTS_CHUNKED": "true",
+  "ESP_HOME_NAME": "esphome-web-4de0bc",
+  "daemon_version": "v0.1.0-57-g70f1db0-dirty",
+  "piper_voice": "en_US-hfc_female-medium",
+  "stt_model": "moonshine/base"
+ },
+ "questions": "voice-conversation-v1",
+ "rows": [
+  {
+   "id": 1,
+   "kind": "fact",
+   "question": "What is the capital of France?",
+   "reply_text": "The capital of France is Paris.",
+   "status": "ok",
+   "heard_as": "What is the capital of France?",
+   "heard_score": 1.0,
+   "tools": [],
+   "direct": false,
+   "audio_ms": 3264,
+   "speech_ms": 2032,
+   "stt_ms": 579,
+   "agent_ms": 463,
+   "tts_ms": 523,
+   "total_ms": 1567,
+   "think_ms": 462,
+   "playback_overhead_ms": 1287,
+   "llm_ms": [
+    462
+   ],
+   "tts_audio_s": 2.46,
+   "tts_pieces": 1,
+   "perceived_ms": 3340,
+   "recorded_reply_s": 2.06,
+   "recorded_reply_text": "The capital of France is Paris.",
+   "audio_match": 1.0,
+   "reply_rms": 0.4571,
+   "reply_peak": 1.0,
+   "device_ms": 1165
+  },
+  {
+   "id": 2,
+   "kind": "context",
+   "question": "And how many people live there?",
+   "reply_text": "Approximately 2.1 million people live in Paris.",
+   "status": "ok",
+   "heard_as": "And how many people live there?",
+   "heard_score": 1.0,
+   "tools": [],
+   "direct": false,
+   "audio_ms": 3600,
+   "speech_ms": 2192,
+   "stt_ms": 585,
+   "agent_ms": 441,
+   "tts_ms": 770,
+   "total_ms": 1798,
+   "think_ms": 440,
+   "playback_overhead_ms": 3877,
+   "llm_ms": [
+    440
+   ],
+   "tts_audio_s": 3.46,
+   "tts_pieces": 1,
+   "perceived_ms": 5940,
+   "recorded_reply_s": 2.64,
+   "recorded_reply_text": "Approximately 2.1 million people live in Paris.",
+   "audio_match": 1.0,
+   "reply_rms": 0.3991,
+   "reply_peak": 1.0,
+   "device_ms": 3534
+  },
+  {
+   "id": 3,
+   "kind": "tool-direct",
+   "question": "How loud is the speaker?",
+   "reply_text": "Volume is 100 percent, not muted.",
+   "status": "ok",
+   "heard_as": "How loud is the?",
+   "heard_score": 0.8,
+   "tools": [
+    "get_volume"
+   ],
+   "direct": true,
+   "audio_ms": 3120,
+   "speech_ms": 1680,
+   "stt_ms": 319,
+   "agent_ms": 408,
+   "tts_ms": 621,
+   "total_ms": 1349,
+   "think_ms": 407,
+   "playback_overhead_ms": 3702,
+   "llm_ms": [
+    407
+   ],
+   "tts_audio_s": 2.71,
+   "tts_pieces": 1,
+   "perceived_ms": 5260,
+   "recorded_reply_s": 1.98,
+   "recorded_reply_text": "Volume is 100% not muted.",
+   "audio_match": 0.83,
+   "reply_rms": 0.3876,
+   "reply_peak": 1.0,
+   "device_ms": 3303
+  },
+  {
+   "id": 4,
+   "kind": "tool",
+   "question": "What is the weather like in Amsterdam today?",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 5,
+   "kind": "long",
+   "question": "Why is the sky blue? Answer in two sentences.",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 6,
+   "kind": "fact",
+   "question": "What is twelve times fourteen?",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 7,
+   "kind": "list",
+   "question": "Name three planets in our solar system.",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 8,
+   "kind": "fact",
+   "question": "How far away is the moon?",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 9,
+   "kind": "open",
+   "question": "Tell me a short joke.",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 10,
+   "kind": "fact",
+   "question": "What is the boiling point of water in Fahrenheit?",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 11,
+   "kind": "short",
+   "question": "Spell the word banana.",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  },
+  {
+   "id": 12,
+   "kind": "context",
+   "question": "Thank you, that is all.",
+   "reply_text": "",
+   "status": "not heard by the daemon"
+  }
+ ],
+ "summary": {
+  "stt_ms": {
+   "n": 3,
+   "min": 319,
+   "median": 579,
+   "p90": 585,
+   "max": 585
+  },
+  "agent_ms": {
+   "n": 3,
+   "min": 408,
+   "median": 441,
+   "p90": 463,
+   "max": 463
+  },
+  "tts_ms": {
+   "n": 3,
+   "min": 523,
+   "median": 621,
+   "p90": 770,
+   "max": 770
+  },
+  "total_ms": {
+   "n": 3,
+   "min": 1349,
+   "median": 1567,
+   "p90": 1798,
+   "max": 1798
+  },
+  "device_ms": {
+   "n": 3,
+   "min": 1165,
+   "median": 3303,
+   "p90": 3534,
+   "max": 3534
+  },
+  "perceived_ms": {
+   "n": 3,
+   "min": 3340,
+   "median": 5260,
+   "p90": 5940,
+   "max": 5940
+  }
+ },
+ "segments": [
+  {
+   "start_s": 0.76,
+   "end_s": 3.82,
+   "rms": 0.0396,
+   "peak": 0.673,
+   "text": ""
+  },
+  {
+   "start_s": 5.5,
+   "end_s": 6.84,
+   "rms": 0.0391,
+   "peak": 0.206,
+   "text": "What is the capital of France?"
+  },
+  {
+   "start_s": 10.18,
+   "end_s": 12.24,
+   "rms": 0.4571,
+   "peak": 1.0,
+   "text": "The capital of France is Paris."
+  },
+  {
+   "start_s": 18.86,
+   "end_s": 19.6,
+   "rms": 0.0514,
+   "peak": 0.237,
+   "text": "Ok navu."
+  },
+  {
+   "start_s": 21.24,
+   "end_s": 22.66,
+   "rms": 0.0459,
+   "peak": 0.171,
+   "text": "And how many people lived there?"
+  },
+  {
+   "start_s": 28.6,
+   "end_s": 31.24,
+   "rms": 0.3991,
+   "peak": 1.0,
+   "text": "Approximately 2.1 million people live in Paris."
+  },
+  {
+   "start_s": 38.14,
+   "end_s": 38.88,
+   "rms": 0.0523,
+   "peak": 0.235,
+   "text": "Ok, now do."
+  },
+  {
+   "start_s": 40.6,
+   "end_s": 41.62,
+   "rms": 0.0394,
+   "peak": 0.187,
+   "text": "How loud is the speaker"
+  },
+  {
+   "start_s": 46.88,
+   "end_s": 48.86,
+   "rms": 0.3876,
+   "peak": 1.0,
+   "text": "Volume is 100% not muted."
+  },
+  {
+   "start_s": 55.62,
+   "end_s": 56.44,
+   "rms": 0.0518,
+   "peak": 0.251,
+   "text": "Okay, now do."
+  },
+  {
+   "start_s": 57.98,
+   "end_s": 139.76,
+   "rms": 0.0653,
+   "peak": 1.0,
+   "text": ""
+  },
+  {
+   "start_s": 140.94,
+   "end_s": 141.6,
+   "rms": 0.0526,
+   "peak": 0.232,
+   "text": "Okay, now do."
+  },
+  {
+   "start_s": 143.14,
+   "end_s": 144.26,
+   "rms": 0.0431,
+   "peak": 0.196,
+   "text": "Thank you, that is all."
+  },
+  {
+   "start_s": 146.2,
+   "end_s": 146.76,
+   "rms": 0.5319,
+   "peak": 1.0,
+   "text": "You're welcome."
+  }
+ ]
+}

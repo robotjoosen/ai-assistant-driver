@@ -1,0 +1,29 @@
+{
+  "name": "voice-conversation-v1",
+  "description": "Twelve spoken questions asked in order, so later questions can lean on earlier ones. Keep this file unchanged between runs you want to compare; add a new file for a different set.",
+  "voice": "Samantha",
+  "wake_phrase": "Okay Nabu",
+  "expectations": {
+    "note": "Initial targets, loosely taken from the figures in AGENTS.md. They are checks for a first read, not requirements.",
+    "stt_ms": 500,
+    "agent_ms": 1500,
+    "tts_ms": 1000,
+    "total_ms": 2500,
+    "device_ms": 1000,
+    "perceived_ms": 4000
+  },
+  "questions": [
+    {"id": 1, "kind": "fact", "text": "What is the capital of France?"},
+    {"id": 2, "kind": "context", "text": "And how many people live there?"},
+    {"id": 3, "kind": "tool-direct", "text": "How loud is the speaker?"},
+    {"id": 4, "kind": "tool", "text": "What is the weather like in Amsterdam today?"},
+    {"id": 5, "kind": "long", "text": "Why is the sky blue? Answer in two sentences."},
+    {"id": 6, "kind": "fact", "text": "What is twelve times fourteen?"},
+    {"id": 7, "kind": "list", "text": "Name three planets in our solar system."},
+    {"id": 8, "kind": "fact", "text": "How far away is the moon?"},
+    {"id": 9, "kind": "open", "text": "Tell me a short joke."},
+    {"id": 10, "kind": "fact", "text": "What is the boiling point of water in Fahrenheit?"},
+    {"id": 11, "kind": "short", "text": "Spell the word banana."},
+    {"id": 12, "kind": "context", "text": "Thank you, that is all."}
+  ]
+}
