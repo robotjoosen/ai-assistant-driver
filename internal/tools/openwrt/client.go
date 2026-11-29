@@ -1,6 +1,7 @@
 package openwrt
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -71,49 +72,52 @@ type DHCPLease struct {
 }
 
 // connectedClients lists the neighbours in this host's ARP table.
-func connectedClients() ([]Device, error) {
+func connectedClients(ctx context.Context) ([]Device, error) {
 	arpFile, err := os.Open("/proc/net/arp")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open /proc/net/arp: %w", err)
 	}
 	defer arpFile.Close()
 
-	return parseARP(arpFile), nil
+	return parseARP(ctx, arpFile)
 }
 
-func parseARP(r io.Reader) []Device {
-	var devices []Device
-
-	data, _ := io.ReadAll(r)
+// parseARP reads /proc/net/arp, whose first line is a header, and looks up each address's
+// hostname. An address without a PTR record gets no hostname.
+func parseARP(ctx context.Context, r io.Reader) ([]Device, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ARP table: %w", err)
+	}
 
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) < 2 {
-		return devices
+		return nil, nil
 	}
 
+	var devices []Device
 	for _, line := range lines[1:] {
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		if len(fields) < 6 {
 			continue
 		}
 
-		ip := fields[0]
-		mac := fields[3]
-
-		if mac == "00:00:00:00:00:00" || mac == "" {
+		device := Device{IP: fields[0], MAC: fields[3], Interface: fields[5]}
+		if device.MAC == "00:00:00:00:00:00" {
 			continue
 		}
 
-		hostname, _ := net.LookupAddr(ip)
+		names, err := net.DefaultResolver.LookupAddr(ctx, device.IP)
+		if err != nil {
+			slog.Debug("no hostname for neighbour", "ip", device.IP, "error", err)
+		} else if len(names) > 0 {
+			device.Hostname = strings.TrimSuffix(names[0], ".")
+		}
 
-		devices = append(devices, Device{
-			IP:       ip,
-			MAC:      mac,
-			Hostname: strings.TrimSuffix(hostname[0], "."),
-		})
+		devices = append(devices, device)
 	}
 
-	return devices
+	return devices, nil
 }
 
 // networkStatus reports this host's interfaces, traffic, WiFi and DHCP leases.
@@ -127,49 +131,74 @@ func networkStatus() *NetworkStatus {
 }
 
 func trafficStats() []TrafficStats {
-	var stats []TrafficStats
-
 	procNetDev, err := os.Open("/proc/net/dev")
 	if err != nil {
 		slog.Debug("failed to open /proc/net/dev", "error", err)
-		return stats
+		return nil
 	}
 	defer procNetDev.Close()
 
-	data, _ := io.ReadAll(procNetDev)
-	lines := strings.Split(string(data), "\n")
+	stats, err := parseNetDev(procNetDev)
+	if err != nil {
+		slog.Debug("failed to read /proc/net/dev", "error", err)
+	}
 
+	return stats
+}
+
+// parseNetDev reads /proc/net/dev, whose first two lines are a header.
+func parseNetDev(r io.Reader) ([]TrafficStats, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read traffic counters: %w", err)
+	}
+
+	lines := strings.Split(string(data), "\n")
+	if len(lines) < 3 {
+		return nil, nil
+	}
+
+	var stats []TrafficStats
 	for _, line := range lines[2:] {
-		fields := strings.Fields(line)
-		if len(fields) < 17 {
+		// A counter wider than its column touches the colon ("eth0:123456789"), so cut on it.
+		name, rest, found := strings.Cut(line, ":")
+		name = strings.TrimSpace(name)
+		fields := strings.Fields(rest)
+		if !found || len(fields) < 16 {
 			continue
 		}
-
-		name := strings.TrimSuffix(fields[0], ":")
 
 		if name == "lo" || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "docker") {
 			continue
 		}
 
-		rxBytes, _ := strconv.ParseUint(fields[1], 10, 64)
-		rxPackets, _ := strconv.ParseUint(fields[2], 10, 64)
-		rxErrors, _ := strconv.ParseUint(fields[3], 10, 64)
-		txBytes, _ := strconv.ParseUint(fields[9], 10, 64)
-		txPackets, _ := strconv.ParseUint(fields[10], 10, 64)
-		txErrors, _ := strconv.ParseUint(fields[11], 10, 64)
+		var counters [16]uint64
+		valid := true
+		for i := range counters {
+			value, err := strconv.ParseUint(fields[i], 10, 64)
+			if err != nil {
+				slog.Debug("skipping unreadable traffic counters", "interface", name, "error", err)
+				valid = false
+				break
+			}
+			counters[i] = value
+		}
+		if !valid {
+			continue
+		}
 
 		stats = append(stats, TrafficStats{
 			Interface: name,
-			RxBytes:   rxBytes,
-			TxBytes:   txBytes,
-			RxPackets: rxPackets,
-			TxPackets: txPackets,
-			RxErrors:  rxErrors,
-			TxErrors:  txErrors,
+			RxBytes:   counters[0],
+			RxPackets: counters[1],
+			RxErrors:  counters[2],
+			TxBytes:   counters[8],
+			TxPackets: counters[9],
+			TxErrors:  counters[10],
 		})
 	}
 
-	return stats
+	return stats, nil
 }
 
 func localInterfaces() []InterfaceStatus {

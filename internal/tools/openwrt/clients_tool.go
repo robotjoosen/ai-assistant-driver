@@ -23,7 +23,7 @@ func (t *clientsTool) Parameters() map[string]any {
 }
 
 func (t *clientsTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	devices, err := connectedClients()
+	devices, err := connectedClients(ctx)
 	if err != nil {
 		slog.Error("failed to get router clients", "error", err)
 		return "", err
