@@ -154,6 +154,32 @@ func TestController_TranscriptionErrorEndsVoiceSession(t *testing.T) {
 	}
 }
 
+func TestController_STTSendErrorEndsVoiceSession(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	transcriber := &fakeTranscriber{sendErr: errors.New("stt down")}
+	c.config.STT = transcriber
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{3, 4}})
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted after a send error")
+	}
+	if transcriber.closed != 1 {
+		t.Errorf("transcriber closed %d times, want 1", transcriber.closed)
+	}
+	if transcriber.sends != 1 {
+		t.Errorf("SendAudio called %d times, want 1: the session must end on the first error", transcriber.sends)
+	}
+	if len(inbox.messages) != 0 {
+		t.Error("a failed listen must not reach the agent")
+	}
+}
+
 func TestController_InboxFullReturnsToIdle(t *testing.T) {
 	inbox := &fakeInbox{err: agent.ErrInboxFull}
 	c, commands := listeningController(t, "hello", inbox)

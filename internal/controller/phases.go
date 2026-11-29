@@ -57,7 +57,11 @@ func (c *Controller) handleAudioEvent(audio esphome.AudioEvent) {
 	transcriber := c.config.STT
 
 	if err := transcriber.SendAudio(audio.Data); err != nil {
-		slog.Error("failed to send audio to transcriber", "error", err)
+		slog.Error("failed to send audio to transcriber, ending the voice session", "error", err)
+		if err := transcriber.Close(); err != nil {
+			slog.Error("failed to close STT connection", "error", err)
+		}
+		c.endSession()
 		return
 	}
 

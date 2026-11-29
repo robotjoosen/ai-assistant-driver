@@ -36,11 +36,17 @@ type fakeTranscriber struct {
 	text    string
 	silence bool
 	recvErr error
+	sendErr error
+	sends   int
 	closed  int
 }
 
-func (f *fakeTranscriber) SendAudio([]byte) error { return nil }
-func (f *fakeTranscriber) SendAudioStop() error   { return nil }
+func (f *fakeTranscriber) SendAudio([]byte) error {
+	f.sends++
+
+	return f.sendErr
+}
+func (f *fakeTranscriber) SendAudioStop() error { return nil }
 func (f *fakeTranscriber) Recv() (*stt.Transcript, error) {
 	if f.recvErr != nil {
 		return nil, f.recvErr
