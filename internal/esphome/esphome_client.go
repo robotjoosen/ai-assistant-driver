@@ -52,6 +52,15 @@ const (
 	msgVoiceAssistantAudio     = 106
 )
 
+// maxFrameLength caps one plaintext frame. The largest real message, a voice audio chunk, is a
+// few kB; a larger length comes from a broken or hostile peer and must not drive an allocation.
+const maxFrameLength = 1 << 20
+
+var (
+	errInvalidPreamble = errors.New("invalid frame preamble, want 0x00 (plaintext)")
+	errFrameTooLarge   = errors.New("frame length over limit")
+)
+
 type pendingRequest struct {
 	responseTypeID uint64
 	responseChan   chan proto.Message
@@ -167,9 +176,17 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
+	if preamble != 0x00 {
+		return nil, fmt.Errorf("%w: got %#x", errInvalidPreamble, preamble)
+	}
+
 	length, err := readUvarint(reader)
 	if err != nil {
 		return nil, err
+	}
+
+	if length > maxFrameLength {
+		return nil, fmt.Errorf("%w: %d bytes, limit %d", errFrameTooLarge, length, maxFrameLength)
 	}
 
 	typeID, err := readUvarint(reader)
@@ -182,7 +199,7 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
-	slog.Debug("received raw message", "preamble", preamble, "typeID", typeID, "length", length)
+	slog.Debug("received raw message", "typeID", typeID, "length", length)
 
 	msg := getMessageForTypeID(typeID)
 	if msg == nil {
