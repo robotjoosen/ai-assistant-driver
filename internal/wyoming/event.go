@@ -1,9 +1,6 @@
 package wyoming
 
-import (
-	"encoding/json"
-	"time"
-)
+import "encoding/json"
 
 type EventType string
 
@@ -31,43 +28,9 @@ type AudioStartData struct {
 	Channels int `json:"channels"`
 }
 
-type AudioChunkData struct {
-	Timestamp int `json:"timestamp"`
-}
-
-type AudioStopData struct {
-	Timestamp int `json:"timestamp"`
-}
-
 type TranscriptData struct {
 	Text  string `json:"text"`
 	Final bool   `json:"final"`
-}
-
-type TranscribeData struct {
-	Language string      `json:"language,omitempty"`
-	Name     string      `json:"name,omitempty"`
-	Context  interface{} `json:"context,omitempty"`
-}
-
-type SynthesizeData struct {
-	Text  string      `json:"text"`
-	Voice interface{} `json:"voice,omitempty"`
-}
-
-type Transcript struct {
-	Text    string
-	Start   time.Duration
-	End     time.Duration
-	IsFinal bool
-}
-
-func ParseEvent(data []byte) (*Event, error) {
-	var event Event
-	if err := json.Unmarshal(data, &event); err != nil {
-		return nil, err
-	}
-	return &event, nil
 }
 
 func (e *Event) GetAudioStartData() (*AudioStartData, error) {
@@ -143,20 +106,4 @@ func NewSynthesizeEvent(text string) *Event {
 			"text": text,
 		},
 	}
-}
-
-func (e *Event) GetSynthesizeData() (*SynthesizeData, error) {
-	dataBytes, err := json.Marshal(e.Data)
-	if err != nil {
-		return nil, err
-	}
-	var synthesizeData SynthesizeData
-	if err := json.Unmarshal(dataBytes, &synthesizeData); err != nil {
-		return nil, err
-	}
-	return &synthesizeData, nil
-}
-
-func (e *Event) ToJSON() ([]byte, error) {
-	return json.Marshal(e)
 }
