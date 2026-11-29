@@ -25,8 +25,7 @@ import (
 func loadConfiguration() (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("failed to load configuration", "error", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("failed to load configuration: %w", err)
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
@@ -62,7 +61,7 @@ func connectToESPHome(shutdownCtx context.Context, address, name string) (*espho
 	return client, nil
 }
 
-func newSTTTranscriber(ctx context.Context, cfg *config.Config) (stt.Transcriber, error) {
+func newSTTTranscriber(cfg *config.Config) (stt.Transcriber, error) {
 	if cfg.Conversational.Host == "" && cfg.Conversational.Port == 0 {
 		return nil, fmt.Errorf("STT configuration is required. Please set STT_HOST and STT_PORT")
 	}
@@ -111,7 +110,7 @@ func newHTTPServer(cfg *config.Config) *http.Server {
 	return server
 }
 
-func newTTSSynthesizer(ctx context.Context, cfg *config.Config) (tts.Synthesizer, error) {
+func newTTSSynthesizer(cfg *config.Config) (tts.Synthesizer, error) {
 	synthesizer, err := tts.NewSynthesizer(cfg.Conversational)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize TTS synthesizer: %w", err)

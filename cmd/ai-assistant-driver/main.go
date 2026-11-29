@@ -41,62 +41,53 @@ func main() {
 		return
 	}
 
+	shutdownMgr := shutdown.New()
+
+	// fail stops the daemon with a non-zero status, so a service manager restarts it.
+	fail := func(err error) {
+		slog.Error("setup failed", "error", err)
+		shutdownMgr.Cancel()
+		<-shutdownMgr.Done()
+		os.Exit(1)
+	}
+
 	cfg, err := loadConfiguration()
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		return
+		fail(err)
 	}
 
 	mcpConfigs, err := mcp.ParseServers(cfg.MCPServers)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		return
+		fail(err)
 	}
 
 	slog.Info("starting AI Assistant Driver", "address", cfg.ESPHomeAddress)
 
-	shutdownMgr := shutdown.New()
-
 	esphomeClient, err := connectToESPHome(shutdownMgr.Context(), cfg.ESPHomeAddress, cfg.ESPHomeName)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 	shutdownMgr.Add(func() { esphomeClient.Close() })
 
-	sttClient, err := newSTTTranscriber(shutdownMgr.Context(), cfg)
+	sttClient, err := newSTTTranscriber(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 	shutdownMgr.Add(func() { sttClient.Close() })
 
 	llmClient, err := newLLMClient(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
-	ttsSynthesizer, err := newTTSSynthesizer(shutdownMgr.Context(), cfg)
+	ttsSynthesizer, err := newTTSSynthesizer(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
 	historyManager, err := newHistoryManager(cfg, llmClient)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
 	httpServer := newHTTPServer(cfg)
@@ -162,20 +153,14 @@ func main() {
 	})
 
 	if err := httpServer.Start(); err != nil {
-		slog.Error("setup failed", "error", fmt.Errorf("failed to start HTTP server: %w", err))
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(fmt.Errorf("failed to start HTTP server: %w", err))
 	}
 	shutdownMgr.Add(func() { httpServer.Close() })
 
 	slog.Info("HTTP server started", "url", httpServer.URL())
 
 	if err := chatServer.Start(shutdownMgr.Context()); err != nil {
-		slog.Error("setup failed", "error", fmt.Errorf("failed to start chat server: %w", err))
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(fmt.Errorf("failed to start chat server: %w", err))
 	}
 	shutdownMgr.Add(func() {
 		if err := chatServer.Close(); err != nil {
