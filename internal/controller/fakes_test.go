@@ -11,10 +11,11 @@ import (
 
 type fakeSynthesizer struct {
 	audio tts.Audio
+	err   error
 }
 
 func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
-	return f.audio, nil
+	return f.audio, f.err
 }
 
 func (f fakeSynthesizer) Close() error { return nil }

@@ -192,6 +192,22 @@ func TestController_DeliveredReplyIsSpoken(t *testing.T) {
 	}
 }
 
+func TestController_FailedReplySynthesisEndsVoiceSession(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.config.TTSSynthesizer = fakeSynthesizer{err: errors.New("piper down")}
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
+
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted after reply synthesis failed")
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+}
+
 func TestController_DropsReplyForOtherMessage(t *testing.T) {
 	inbox := &fakeInbox{}
 	c, commands := listeningController(t, "hello", inbox)

@@ -298,8 +298,7 @@ func (c *Controller) handleReplyStart() {
 		c.config.WAVServer, c.commands, c.config.StoragePath, c.llmResponse, spoken)
 	if err != nil {
 		slog.Error("reply phase failed", "error", err)
-		c.reset()
-		slog.Info("reply phase completed")
+		c.endSession()
 		return
 	}
 
