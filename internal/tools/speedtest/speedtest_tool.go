@@ -23,7 +23,7 @@ func (t *speedtestTool) Parameters() map[string]any {
 }
 
 func (t *speedtestTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	result, err := t.client.GetSpeedtest()
+	result, err := t.client.GetSpeedtest(ctx)
 	if err != nil {
 		slog.Error("speedtest failed", "error", err)
 		return "", err

@@ -23,7 +23,7 @@ func (t *networkStatusTool) Parameters() map[string]any {
 }
 
 func (t *networkStatusTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	result, err := json.Marshal(networkStatus())
+	result, err := json.Marshal(networkStatus(ctx))
 	if err != nil {
 		return "", fmt.Errorf("encoding network status: %w", err)
 	}

@@ -31,7 +31,7 @@ func (t *weatherTool) Parameters() map[string]any {
 }
 
 func (t *weatherTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	weatherData, err := t.client.GetWeather()
+	weatherData, err := t.client.GetWeather(ctx)
 	if err != nil {
 		slog.Error("failed to get weather", "error", err)
 		return "", err

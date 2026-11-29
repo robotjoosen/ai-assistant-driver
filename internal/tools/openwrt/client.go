@@ -121,11 +121,11 @@ func parseARP(ctx context.Context, r io.Reader) ([]Device, error) {
 }
 
 // networkStatus reports this host's interfaces, traffic, WiFi and DHCP leases.
-func networkStatus() *NetworkStatus {
+func networkStatus(ctx context.Context) *NetworkStatus {
 	return &NetworkStatus{
-		Interfaces: localInterfaces(),
+		Interfaces: localInterfaces(ctx),
 		Traffic:    trafficStats(),
-		WiFi:       localWiFiStatus(),
+		WiFi:       localWiFiStatus(ctx),
 		DHCPLeases: localDHCPLeases(),
 	}
 }
@@ -201,8 +201,8 @@ func parseNetDev(r io.Reader) ([]TrafficStats, error) {
 	return stats, nil
 }
 
-func localInterfaces() []InterfaceStatus {
-	output, err := exec.Command("ip", "-j", "addr", "show").Output()
+func localInterfaces(ctx context.Context) []InterfaceStatus {
+	output, err := exec.CommandContext(ctx, "ip", "-j", "addr", "show").Output()
 	if err != nil {
 		slog.Debug("failed to run ip addr", "error", err)
 		return nil
@@ -258,8 +258,8 @@ func parseIPAddr(output []byte) []InterfaceStatus {
 	return result
 }
 
-func localWiFiStatus() []WiFiStatus {
-	output, err := exec.Command("iw", "dev").Output()
+func localWiFiStatus(ctx context.Context) []WiFiStatus {
+	output, err := exec.CommandContext(ctx, "iw", "dev").Output()
 	if err != nil {
 		return nil
 	}

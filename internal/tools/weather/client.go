@@ -1,6 +1,7 @@
 package weather
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,10 +10,17 @@ import (
 	"time"
 )
 
+const (
+	forecastURL = "https://api.open-meteo.com/v1/forecast"
+	locationURL = "http://ip-api.com/json/"
+)
+
 type Client struct {
-	latitude  float64
-	longitude float64
-	client    *http.Client
+	latitude    float64
+	longitude   float64
+	client      *http.Client
+	forecastURL string
+	locationURL string
 }
 
 type WeatherData struct {
@@ -68,12 +76,14 @@ func NewClient(latitude, longitude float64) *Client {
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
+		forecastURL: forecastURL,
+		locationURL: locationURL,
 	}
 }
 
-func (c *Client) GetWeather() (*WeatherData, error) {
+func (c *Client) GetWeather(ctx context.Context) (*WeatherData, error) {
 	if c.latitude == 0 && c.longitude == 0 {
-		lat, lon, err := detectLocation()
+		lat, lon, err := c.detectLocation(ctx)
 		if err != nil {
 			slog.Warn("failed to detect location, using defaults", "error", err)
 			c.latitude = 52.52
@@ -84,16 +94,16 @@ func (c *Client) GetWeather() (*WeatherData, error) {
 		}
 	}
 
-	return c.fetchWeather()
+	return c.fetchWeather(ctx)
 }
 
-func detectLocation() (float64, float64, error) {
-	req, err := http.NewRequest("GET", "http://ip-api.com/json/", nil)
+func (c *Client) detectLocation(ctx context.Context) (float64, float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.locationURL, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -111,13 +121,13 @@ func detectLocation() (float64, float64, error) {
 	return result.Lat, result.Lon, nil
 }
 
-func (c *Client) fetchWeather() (*WeatherData, error) {
+func (c *Client) fetchWeather(ctx context.Context) (*WeatherData, error) {
 	url := fmt.Sprintf(
-		"https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day,uv_index&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=7",
-		c.latitude, c.longitude,
+		"%s?latitude=%.4f&longitude=%.4f&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,weather_code,wind_speed_10m,wind_direction_10m,is_day,uv_index&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=7",
+		c.forecastURL, c.latitude, c.longitude,
 	)
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
