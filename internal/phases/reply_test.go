@@ -31,7 +31,7 @@ func (f *fakeWAVServer) ServeWAV(filePath string) (string, func(), error) {
 	return "http://example.test/reply.wav", func() {}, nil
 }
 
-func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
+func TestSpeakReply_UsesSynthesizerSampleRate(t *testing.T) {
 	synthesizer := fakeSynthesizer{audio: tts.Audio{
 		PCM:        make([]byte, 4800),
 		SampleRate: 24000,
@@ -40,11 +40,9 @@ func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
 	}}
 	server := &fakeWAVServer{}
 	commands := make(chan esphome.Command, 4)
-	phase := NewReplyPhase(synthesizer, server, commands, t.TempDir())
-
-	cleanup, duration, err := phase.Run(context.Background(), "hello")
+	cleanup, duration, err := SpeakReply(context.Background(), synthesizer, server, commands, t.TempDir(), "hello", "hello")
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("SpeakReply() error = %v", err)
 	}
 	defer cleanup()
 

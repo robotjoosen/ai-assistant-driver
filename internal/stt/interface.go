@@ -17,6 +17,5 @@ type Transcriber interface {
 	Recv() (*Transcript, error)
 	Close() error
 	Reset()
-	ResetVAD()
 	SilenceDetected() bool
 }

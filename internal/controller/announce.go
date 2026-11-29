@@ -131,7 +131,7 @@ func (c *Controller) startAnnouncement(text string) {
 
 	url, cleanup, duration, err := phases.SynthesizeToURL(
 		context.Background(), c.config.TTSSynthesizer, c.config.WAVServer,
-		c.config.Conversational.StoragePath, spoken)
+		c.config.StoragePath, spoken)
 	if err != nil {
 		slog.Error("failed to prepare announcement, dropping it", "error", err)
 

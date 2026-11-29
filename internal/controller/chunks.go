@@ -58,7 +58,7 @@ func (c *Controller) synthesizeChunks(ctx context.Context, token uint64, texts [
 		started := time.Now()
 
 		url, cleanup, duration, err := phases.SynthesizeToURL(
-			ctx, c.config.TTSSynthesizer, c.config.WAVServer, c.config.Conversational.StoragePath, text)
+			ctx, c.config.TTSSynthesizer, c.config.WAVServer, c.config.StoragePath, text)
 		slog.Info("chunk synthesized",
 			slog.Int("chunk", i+1), slog.Int("of", len(texts)),
 			slog.Int64("duration_ms", time.Since(started).Milliseconds()))

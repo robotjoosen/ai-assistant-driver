@@ -250,9 +250,3 @@ func (t *STTTranscriber) SilenceDetected() bool {
 	}
 	return t.vadDetector.SpeechEnded()
 }
-
-func (t *STTTranscriber) ResetVAD() {
-	if t.vadDetector != nil {
-		t.vadDetector.Reset()
-	}
-}

@@ -106,9 +106,7 @@ func main() {
 			AnnounceQueueTimeout: cfg.Agent.SpeakQueueTimeout,
 			ChunkedTTS:           cfg.Conversational.TTSChunked,
 			LightKey:             esphomeClient.LightKey,
-			Conversational: controller.ConversationalConfig{
-				StoragePath: cfg.Conversational.StoragePath,
-			},
+			StoragePath:          cfg.Conversational.StoragePath,
 		},
 		esphomeClient.Events(),
 		esphomeClient.AudioEvents(),

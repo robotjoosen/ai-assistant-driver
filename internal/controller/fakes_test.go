@@ -53,7 +53,6 @@ func (f *fakeTranscriber) Close() error {
 	return nil
 }
 func (f *fakeTranscriber) Reset()                {}
-func (f *fakeTranscriber) ResetVAD()             {}
 func (f *fakeTranscriber) SilenceDetected() bool { return f.silence }
 
 type fakeInbox struct {

@@ -39,7 +39,7 @@ func chunkedController(t *testing.T, reply string) (*Controller, chan esphome.Co
 		PlaybackTimeout: time.Minute,
 		TTSSynthesizer:  fakeSynthesizer{audio: testAudio},
 		WAVServer:       server,
-		Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:     t.TempDir(),
 	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
 	c.phase = PhaseThinking
 	c.llmResponse = reply
@@ -214,7 +214,7 @@ func announcementController(t *testing.T, chunked bool) (*Controller, chan espho
 		PlaybackTimeout: time.Minute,
 		TTSSynthesizer:  fakeSynthesizer{audio: testAudio},
 		WAVServer:       server,
-		Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:     t.TempDir(),
 	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
 	t.Cleanup(c.endChunks)
 
@@ -307,7 +307,7 @@ func TestController_PlaybackTimeoutWaitsForTheAudioToFinish(t *testing.T) {
 				PlaybackTimeout: margin,
 				TTSSynthesizer:  fakeSynthesizer{audio: tt.audio},
 				WAVServer:       &syncWAVServer{},
-				Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+				StoragePath:     t.TempDir(),
 			}, nil, nil, nil, make(chan esphome.Command, 8), func() uint32 { return testMediaPlayerKey })
 
 			c.startAnnouncement("Hello there.")

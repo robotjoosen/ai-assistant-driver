@@ -21,7 +21,6 @@ const (
 	PhaseIdle Phase = iota
 	PhaseListening
 	PhaseThinking
-	PhaseReply
 )
 
 func (p Phase) String() string {
@@ -32,21 +31,12 @@ func (p Phase) String() string {
 		return "listening"
 	case PhaseThinking:
 		return "thinking"
-	case PhaseReply:
-		return "reply"
 	default:
 		return "unknown"
 	}
 }
 
-type ErrorEvent struct {
-	Phase       Phase
-	Message     string
-	Recoverable bool
-}
-
 var (
-	ErrControllerNotSet = fmt.Errorf("controller not configured")
 	ErrNoMediaPlayer    = errors.New("the device's media player is not known yet")
 	ErrNoLight          = errors.New("the device's light is not known yet")
 	ErrInvalidLight     = errors.New("invalid light setting")
@@ -82,11 +72,8 @@ type Config struct {
 	// is unknown.
 	LightKey func(name string) uint32
 	// ChunkedTTS speaks a voice reply sentence by sentence (experimental).
-	ChunkedTTS     bool
-	Conversational ConversationalConfig
-}
-
-type ConversationalConfig struct {
+	ChunkedTTS bool
+	// StoragePath is the directory synthesized WAV files are written to.
 	StoragePath string
 }
 
@@ -130,7 +117,6 @@ type Controller struct {
 	audioEvents          <-chan esphome.AudioEvent
 	mediaPlayerEvents    <-chan esphome.MediaPlayerEvent
 	commands             chan<- esphome.Command
-	errors               chan ErrorEvent
 
 	getMediaPlayerKey func() uint32
 
@@ -171,7 +157,6 @@ func New(
 		audioEvents:          audioEvents,
 		mediaPlayerEvents:    mediaPlayerEvents,
 		commands:             commands,
-		errors:               make(chan ErrorEvent, 10),
 	}
 }
 
@@ -186,10 +171,6 @@ func (c *Controller) Deliver(ctx context.Context, reply agent.Reply) error {
 	case <-ctx.Done():
 		return fmt.Errorf("delivering reply to the controller: %w", ctx.Err())
 	}
-}
-
-func (c *Controller) Errors() <-chan ErrorEvent {
-	return c.errors
 }
 
 func (c *Controller) Run(ctx context.Context) {
@@ -282,7 +263,7 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 }
 
 func (c *Controller) finishPlayback() {
-	slog.Info("media player idle, cleaning up TTS file")
+	slog.Info("playback finished, cleaning up TTS file")
 	c.stopPlaybackTimer()
 	c.ttsCleanup()
 	c.ttsCleanup = nil
