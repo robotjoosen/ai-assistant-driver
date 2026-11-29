@@ -68,13 +68,21 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	shutdownMgr.Add(func() { esphomeClient.Close() })
+	shutdownMgr.Add(func() {
+		if err := esphomeClient.Close(); err != nil {
+			slog.Warn("closing ESPHome client", "error", err)
+		}
+	})
 
 	sttClient, err := newSTTTranscriber(cfg)
 	if err != nil {
 		fail(err)
 	}
-	shutdownMgr.Add(func() { sttClient.Close() })
+	shutdownMgr.Add(func() {
+		if err := sttClient.Close(); err != nil {
+			slog.Warn("closing speech-to-text client", "error", err)
+		}
+	})
 
 	llmClient, err := newLLMClient(cfg)
 	if err != nil {
@@ -152,7 +160,11 @@ func main() {
 	if err := httpServer.Start(); err != nil {
 		fail(fmt.Errorf("failed to start HTTP server: %w", err))
 	}
-	shutdownMgr.Add(func() { httpServer.Close() })
+	shutdownMgr.Add(func() {
+		if err := httpServer.Close(); err != nil {
+			slog.Warn("closing HTTP server", "error", err)
+		}
+	})
 
 	slog.Info("HTTP server started", "url", httpServer.URL())
 
