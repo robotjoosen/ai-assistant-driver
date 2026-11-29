@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestNewConversationManager_EmptyDirectory(t *testing.T) {
 	}
 }
 
-func TestConversationManager_AddMessage(t *testing.T) {
+func TestConversationManager_AddMessageFrom(t *testing.T) {
 	tempDir := t.TempDir()
 
 	mgr, err := NewConversationManager(tempDir, nil)
@@ -49,7 +50,7 @@ func TestConversationManager_AddMessage(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	mgr.AddMessage("Hello", "Hi there!")
+	mgr.AddMessageFrom("", "Hello", "Hi there!")
 
 	if mgr.totalCount != 1 {
 		t.Errorf("expected totalCount 1, got %d", mgr.totalCount)
@@ -77,7 +78,7 @@ func TestConversationManager_BufferOverflow(t *testing.T) {
 	}
 
 	for i := 0; i < 15; i++ {
-		mgr.AddMessage(
+		mgr.AddMessageFrom("",
 			strings.Repeat("x", 10),
 			strings.Repeat("y", 10),
 		)
@@ -118,8 +119,8 @@ func TestConversationManager_GetContext_WithMessages(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	mgr.AddMessage("What's the weather?", "It's sunny today.")
-	mgr.AddMessage("What about tomorrow?", "Tomorrow will be cloudy.")
+	mgr.AddMessageFrom("", "What's the weather?", "It's sunny today.")
+	mgr.AddMessageFrom("", "What about tomorrow?", "Tomorrow will be cloudy.")
 
 	ctx := mgr.GetContext("Do I need an umbrella?")
 
@@ -170,8 +171,8 @@ func TestConversationManager_Persistence(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		mgr.AddMessage("Hello", "Hi there!")
-		mgr.AddMessage("How are you?", "I'm good, thanks!")
+		mgr.AddMessageFrom("", "Hello", "Hi there!")
+		mgr.AddMessageFrom("", "How are you?", "I'm good, thanks!")
 
 		mgr.mu.Lock()
 		mgr.summary = "User is polite."
@@ -210,7 +211,7 @@ func TestConversationManager_AtomicWrite(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	mgr.AddMessage("Test", "Result")
+	mgr.AddMessageFrom("", "Test", "Result")
 
 	tmpPath := filepath.Join(tempDir, "conversation_history.tmp")
 	if _, err := os.Stat(tmpPath); err == nil {
@@ -236,12 +237,12 @@ func TestConversationManager_SummarizationTrigger(t *testing.T) {
 	}
 
 	for i := 0; i < 10; i++ {
-		mgr.AddMessage("Message", "Response")
+		mgr.AddMessageFrom("", "Message", "Response")
 	}
 
 	time.Sleep(200 * time.Millisecond)
 
-	if got := mgr.GetSummary(); got != "This is a summary." {
+	if got := summaryOf(mgr); got != "This is a summary." {
 		t.Errorf("expected summary 'This is a summary.', got %q", got)
 	}
 }
@@ -259,10 +260,10 @@ func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 	}
 
 	for i := 0; i < 10; i++ {
-		mgr.AddMessage("Message", "Response")
+		mgr.AddMessageFrom("", "Message", "Response")
 	}
 
-	if got := mgr.GetSummary(); got != "" {
+	if got := summaryOf(mgr); got != "" {
 		t.Errorf("expected summary to remain empty on error, got %q", got)
 	}
 }
@@ -277,25 +278,12 @@ func (e *customError) Error() string {
 	return "mock error"
 }
 
-func TestConversationManager_GetSummary(t *testing.T) {
-	tempDir := t.TempDir()
+// summaryOf reads the summary under the lock, because summarize writes it from a goroutine.
+func summaryOf(mgr *ConversationManager) string {
+	mgr.mu.RLock()
+	defer mgr.mu.RUnlock()
 
-	mgr, err := NewConversationManager(tempDir, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	emptySummary := mgr.GetSummary()
-	if emptySummary != "" {
-		t.Errorf("expected empty summary, got %q", emptySummary)
-	}
-
-	mgr.summary = "Test summary"
-
-	returnedSummary := mgr.GetSummary()
-	if returnedSummary != "Test summary" {
-		t.Errorf("expected 'Test summary', got %q", returnedSummary)
-	}
+	return mgr.summary
 }
 
 func TestAddMessageFrom_StoresOriginAndPersists(t *testing.T) {
@@ -330,7 +318,7 @@ func TestAddMessageFrom_SharedHistoryKeepsOrder(t *testing.T) {
 
 	mgr.AddMessageFrom("voice", "one", "r1")
 	mgr.AddMessageFrom("ssh:abc", "two", "r2")
-	mgr.AddMessage("three", "r3")
+	mgr.AddMessageFrom("", "three", "r3")
 
 	wantOrigins := []string{"voice", "ssh:abc", ""}
 	wantTranscripts := []string{"one", "two", "three"}
@@ -387,5 +375,75 @@ func TestLoad_FileWithoutOriginStillLoads(t *testing.T) {
 
 	if mgr.buffer[0].Origin != "" || mgr.buffer[0].Transcript != "Hello" {
 		t.Errorf("unexpected loaded message: %+v", mgr.buffer[0])
+	}
+}
+
+func TestConversationManager_ConcurrentSavesKeepFileValid(t *testing.T) {
+	const writers = 50
+
+	for round := 0; round < 20; round++ {
+		dir := t.TempDir()
+
+		mgr, err := NewConversationManager(dir, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		var wg sync.WaitGroup
+		for i := 0; i < writers; i++ {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				mgr.AddMessageFrom("voice", "question", "answer")
+			}()
+			go func() {
+				defer wg.Done()
+				if err := mgr.save(); err != nil {
+					t.Errorf("save: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+
+		reloaded, err := NewConversationManager(dir, nil)
+		if err != nil {
+			t.Fatalf("unexpected error on reload: %v", err)
+		}
+
+		if reloaded.totalCount != writers {
+			t.Fatalf("round %d: reloaded totalCount = %d, want %d", round, reloaded.totalCount, writers)
+		}
+	}
+}
+
+func TestConversationManager_HistoryIsPrivate(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "history")
+
+	mgr, err := NewConversationManager(dir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	mgr.AddMessageFrom("ssh:abc", "secret", "reply")
+
+	tests := []struct {
+		name string
+		path string
+		want os.FileMode
+	}{
+		{"directory", dir, 0o700},
+		{"file", filepath.Join(dir, "conversation_history.json"), 0o600},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := os.Stat(tt.path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+
+			if got := info.Mode().Perm(); got != tt.want {
+				t.Errorf("mode = %o, want %o", got, tt.want)
+			}
+		})
 	}
 }

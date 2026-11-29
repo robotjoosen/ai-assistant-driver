@@ -1,6 +1,7 @@
 package speedtest
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -9,7 +10,9 @@ import (
 )
 
 type Client struct {
-	client *http.Client
+	client       *http.Client
+	latencyURL   string
+	downloadURLs []string
 }
 
 type SpeedtestResult struct {
@@ -23,19 +26,25 @@ func NewClient() *Client {
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 		},
+		latencyURL: "https://fast.com",
+		downloadURLs: []string{
+			"https://fast.com/speedtest/assets/speedtest.js",
+			"https://speed.hetzner.de/1MB.bin",
+			"https://proof.ovh.net/files/1Mb.dat",
+		},
 	}
 }
 
-func (c *Client) GetSpeedtest() (*SpeedtestResult, error) {
+func (c *Client) GetSpeedtest(ctx context.Context) (*SpeedtestResult, error) {
 	slog.Info("starting speedtest")
 
-	latency, err := c.measureLatency()
+	latency, err := c.measureLatency(ctx)
 	if err != nil {
 		slog.Warn("failed to measure latency", "error", err)
 		latency = 0
 	}
 
-	downloadSpeed, err := c.measureDownloadSpeed()
+	downloadSpeed, err := c.measureDownloadSpeed(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to measure download speed: %w", err)
 	}
@@ -49,8 +58,8 @@ func (c *Client) GetSpeedtest() (*SpeedtestResult, error) {
 	}, nil
 }
 
-func (c *Client) measureLatency() (int, error) {
-	req, err := http.NewRequest("GET", "https://fast.com", nil)
+func (c *Client) measureLatency(ctx context.Context) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.latencyURL, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -66,15 +75,9 @@ func (c *Client) measureLatency() (int, error) {
 	return latency, nil
 }
 
-func (c *Client) measureDownloadSpeed() (float64, error) {
-	urls := []string{
-		"https://fast.com/speedtest/assets/speedtest.js",
-		"https://speed.hetzner.de/1MB.bin",
-		"https://proof.ovh.net/files/1Mb.dat",
-	}
-
-	for _, url := range urls {
-		speed, err := c.testURL(url)
+func (c *Client) measureDownloadSpeed(ctx context.Context) (float64, error) {
+	for _, url := range c.downloadURLs {
+		speed, err := c.testURL(ctx, url)
 		if err == nil && speed > 0 {
 			return speed, nil
 		}
@@ -84,8 +87,8 @@ func (c *Client) measureDownloadSpeed() (float64, error) {
 	return 0, fmt.Errorf("all speedtest URLs failed")
 }
 
-func (c *Client) testURL(url string) (float64, error) {
-	req, err := http.NewRequest("GET", url, nil)
+func (c *Client) testURL(ctx context.Context, url string) (float64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, err
 	}

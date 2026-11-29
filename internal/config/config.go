@@ -27,7 +27,6 @@ type Config struct {
 	Conversational ConversationalConfig
 	VAD            VadConfig
 	LLM            LLMConfig
-	OpenWrt        OpenWrtConfig
 	Weather        WeatherConfig
 	Agent          AgentConfig
 	Chat           ChatConfig
@@ -91,13 +90,6 @@ type LLMConfig struct {
 	KeepAlive time.Duration `env:"LLM_KEEP_ALIVE"`
 }
 
-type OpenWrtConfig struct {
-	Host     string `env:"OPENWRT_HOST"`
-	Port     int    `env:"OPENWRT_PORT"`
-	Username string `env:"OPENWRT_USERNAME"`
-	Password string `env:"OPENWRT_PASSWORD"`
-}
-
 type WeatherConfig struct {
 	Latitude  float64 `env:"WEATHER_LATITUDE"`
 	Longitude float64 `env:"WEATHER_LONGITUDE"`
@@ -131,11 +123,6 @@ func Load() (*Config, error) {
 		LLM: LLMConfig{
 			Host: "localhost",
 			Port: 11434,
-		},
-		OpenWrt: OpenWrtConfig{
-			Port:     80,
-			Username: "root",
-			Password: "password",
 		},
 		Weather: WeatherConfig{
 			Latitude:  0,

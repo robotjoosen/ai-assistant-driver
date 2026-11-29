@@ -4,10 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type speedtestTool struct {
 	client *Client
+}
+
+// NewTool returns the tool that measures the internet download speed.
+func NewTool(client *Client) llm.Tool {
+	return &speedtestTool{client: client}
 }
 
 func (t *speedtestTool) Name() string {
@@ -23,7 +30,7 @@ func (t *speedtestTool) Parameters() map[string]any {
 }
 
 func (t *speedtestTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	result, err := t.client.GetSpeedtest()
+	result, err := t.client.GetSpeedtest(ctx)
 	if err != nil {
 		slog.Error("speedtest failed", "error", err)
 		return "", err

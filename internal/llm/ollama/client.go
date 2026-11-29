@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/ollama/ollama/api"
+
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
@@ -124,7 +126,7 @@ func (c *OllamaClient) Chat(ctx context.Context, prompt string, conversationCont
 		Content: prompt,
 	})
 
-	ollamaTools := c.convertTools(tools)
+	ollamaTools := convertTools(tools)
 
 	req := &api.ChatRequest{
 		Model:    c.model,
@@ -210,67 +212,51 @@ func (c *OllamaClient) doChat(ctx context.Context, chatReq *api.ChatRequest) (*a
 	return &chatResp, nil
 }
 
-func (c *OllamaClient) convertTools(tools []llm.Tool) api.Tools {
+// convertTools passes each tool's JSON schema through a JSON round trip, so nested properties,
+// items, anyOf and type lists reach the model as the tool declared them. A tool whose schema the
+// Ollama types cannot hold is left out, so one odd MCP tool does not break every request.
+func convertTools(tools []llm.Tool) api.Tools {
 	if len(tools) == 0 {
 		return nil
 	}
 
-	ollamaTools := make(api.Tools, len(tools))
-	for i, tool := range tools {
-		ollamaTools[i] = api.Tool{
+	ollamaTools := make(api.Tools, 0, len(tools))
+	for _, tool := range tools {
+		params, err := toolParameters(tool.Parameters())
+		if err != nil {
+			slog.Warn("leaving out tool with unsupported parameter schema", "name", tool.Name(), "error", err)
+			continue
+		}
+
+		ollamaTools = append(ollamaTools, api.Tool{
 			Type: "function",
 			Function: api.ToolFunction{
 				Name:        tool.Name(),
 				Description: tool.Description(),
-				Parameters: api.ToolFunctionParameters{
-					Type:       "object",
-					Properties: convertToolParams(tool.Parameters()),
-					Required:   extractRequiredParams(tool.Parameters()),
-				},
+				Parameters:  params,
 			},
-		}
+		})
 	}
 
 	return ollamaTools
 }
 
-func convertToolParams(params map[string]any) *api.ToolPropertiesMap {
-	if params == nil {
-		return nil
+func toolParameters(schema map[string]any) (api.ToolFunctionParameters, error) {
+	var params api.ToolFunctionParameters
+
+	data, err := json.Marshal(schema)
+	if err != nil {
+		return params, fmt.Errorf("encoding parameter schema: %w", err)
 	}
 
-	props := api.NewToolPropertiesMap()
-
-	if obj, ok := params["properties"].(map[string]any); ok {
-		for name, prop := range obj {
-			if propMap, ok := prop.(map[string]any); ok {
-				tp := api.ToolProperty{}
-				if t, ok := propMap["type"].(string); ok {
-					tp.Type = api.PropertyType{t}
-				}
-				if desc, ok := propMap["description"].(string); ok {
-					tp.Description = desc
-				}
-				if enum, ok := propMap["enum"].([]any); ok {
-					tp.Enum = enum
-				}
-				props.Set(name, tp)
-			}
-		}
+	if err := json.Unmarshal(data, &params); err != nil {
+		return params, fmt.Errorf("decoding parameter schema: %w", err)
 	}
 
-	return props
-}
-
-func extractRequiredParams(params map[string]any) []string {
-	if req, ok := params["required"].([]any); ok {
-		result := make([]string, len(req))
-		for i, r := range req {
-			if s, ok := r.(string); ok {
-				result[i] = s
-			}
-		}
-		return result
+	params.Type = "object"
+	if params.Properties == nil {
+		params.Properties = api.NewToolPropertiesMap()
 	}
-	return nil
+
+	return params, nil
 }
