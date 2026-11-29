@@ -278,7 +278,10 @@ protocol. Moonshine takes about 0.3 s for a short command on a Raspberry Pi 5 wh
 window. It is English only. Install it in a virtual environment (`pip install
 useful-moonshine-onnx wyoming`), run `server.py --uri tcp://127.0.0.1:10301 --model
 moonshine/base`, and set `STT_PORT=10301`. Its log carries timing and audio levels, never the
-transcript.
+transcript. Add `--fallback-uri tcp://127.0.0.1:10300` (with `wyoming-faster-whisper` running) to
+make it ask Whisper when Moonshine returns nothing for a clip that holds speech; that costs about
+1.4 s on those turns only, and clips without speech are not sent, because Whisper invents words for
+noise.
 
 ## ESPHOME RPC
 
@@ -464,12 +467,14 @@ at a time and compare against the same questions, so you know which change helpe
 - Unanswered inbox messages are lost on restart (no durable inbox).
 - Ollama speech is not used (Linux support pending, not available on Ollama Cloud as of Oct 2026).
   Piper and the speech-to-text service still run as Wyoming services on the Pi or elsewhere.
-- Moonshine is English only. On 2026-11-29 it returned an empty transcript for clips that held
-  clear speech after more than a second of faint hiss at the start (the device streams audio from
-  the wake word). The server now cuts the quiet lead-in and tail (`deploy/wyoming-moonshine/trim.py`)
-  before transcribing; the saved failing clips all read correctly after that. A turn can still end
-  empty when the clip holds no speech at all. `--save-empty DIR` keeps the audio of such turns (the
-  10 newest) so they can be listened to; see the
+- Moonshine is English only and brittle: on 2026-11-29 it returned an empty transcript for clips
+  that held clear speech, both for a real speaker and for synthetic speech. Whisper tiny.en read the
+  same clips correctly. Two defences are in `deploy/wyoming-moonshine`: `trim.py` cuts the quiet
+  lead-in and tail and the short blips the device leaves before the speech (its chime), anchoring on
+  the longest burst of sound (this recovered every saved clip that held speech), and `--fallback-uri`
+  asks Whisper for what is still empty. Which blips trip Moonshine is not fully understood. A turn
+  can still end empty when the clip holds no speech. `--save-empty DIR` keeps the audio of every
+  clip Moonshine returned nothing for (the 10 newest) so they can be listened to and replayed; see the
   [capture design](./docs/superpowers/specs/2026-11-28-moonshine-empty-transcript-capture.md).
 
 ---

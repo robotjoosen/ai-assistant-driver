@@ -26,13 +26,15 @@ from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
 from wyoming.server import AsyncEventHandler, AsyncServer
 
 from capture import save_empty_audio
-from trim import trim_silence
+from fallback import transcribe_via_wyoming
+from trim import speech_span, trim_silence
 
 LOGGER = logging.getLogger("wyoming_moonshine")
 
 SAMPLE_RATE = 16000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
+MIN_FALLBACK_SAMPLES = SAMPLE_RATE // 2  # 0.5 s of speech, padding included
 
 
 class Engine:
@@ -56,12 +58,15 @@ class Engine:
 
 
 class Handler(AsyncEventHandler):
-    def __init__(self, info: Info, engine: Engine, save_empty: Path | None, *args, **kwargs) -> None:
+    def __init__(
+        self, info: Info, engine: Engine, save_empty: Path | None, fallback_uri: str | None, *args, **kwargs
+    ) -> None:
         super().__init__(*args, **kwargs)
 
         self.info_event = info.event()
         self.engine = engine
         self.save_empty = save_empty
+        self.fallback_uri = fallback_uri
         self.converter = AudioChunkConverter(rate=SAMPLE_RATE, width=SAMPLE_WIDTH, channels=CHANNELS)
         self.audio = bytearray()
 
@@ -98,10 +103,13 @@ class Handler(AsyncEventHandler):
                 len(text),
             )
 
-            if not text and self.save_empty is not None:
-                saved = save_empty_audio(self.save_empty, pcm)
-                if saved is not None:
-                    LOGGER.info("saved empty-result audio to %s", saved.name)
+            if not text:
+                if self.save_empty is not None:
+                    saved = save_empty_audio(self.save_empty, pcm)
+                    if saved is not None:
+                        LOGGER.info("saved empty-result audio to %s", saved.name)
+
+                text = await self.ask_fallback(samples)
 
             try:
                 await self.write_event(Transcript(text=text).event())
@@ -114,6 +122,27 @@ class Handler(AsyncEventHandler):
         return True
 
 
+    async def ask_fallback(self, samples: np.ndarray) -> str:
+        """Try the second service, but only for a clip that holds a real stretch of speech.
+
+        Whisper tends to invent words for noise, so a clip without speech is not sent.
+        """
+        span = speech_span(samples)
+        if self.fallback_uri is None or span is None or span[1] - span[0] < MIN_FALLBACK_SAMPLES:
+            return ""
+
+        clip = (samples[span[0] : span[1]] * 32768.0).astype(np.int16).tobytes()
+        started = time.monotonic()
+        text = await transcribe_via_wyoming(self.fallback_uri, clip)
+        LOGGER.info(
+            "moonshine returned nothing; the fallback read %.2f s of audio in %.2f s, %d characters",
+            len(clip) / (SAMPLE_RATE * SAMPLE_WIDTH * CHANNELS),
+            time.monotonic() - started,
+            len(text),
+        )
+        return text
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--uri", required=True, help="for example tcp://127.0.0.1:10301")
@@ -123,6 +152,12 @@ async def main() -> None:
         type=Path,
         metavar="DIR",
         help="keep the audio of the 10 newest requests that returned no text, for listening",
+    )
+    parser.add_argument(
+        "--fallback-uri",
+        metavar="URI",
+        help="a second Wyoming speech-to-text service, for example tcp://127.0.0.1:10300, asked when "
+        "moonshine returns nothing for a clip that holds speech",
     )
     parser.add_argument("--debug", action="store_true")
     args = parser.parse_args()
@@ -155,7 +190,7 @@ async def main() -> None:
     engine = Engine(args.model)
     LOGGER.info("ready")
 
-    await AsyncServer.from_uri(args.uri).run(partial(Handler, info, engine, args.save_empty))
+    await AsyncServer.from_uri(args.uri).run(partial(Handler, info, engine, args.save_empty, args.fallback_uri))
 
 
 if __name__ == "__main__":

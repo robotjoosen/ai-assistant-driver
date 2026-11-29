@@ -1,6 +1,6 @@
 # Capture the audio of empty Moonshine transcripts
 
-Status: built 2026-11-29 (`--save-empty`). The first captures found the cause: a long quiet lead-in made Moonshine return nothing, and `trim.py` now cuts it. Keep the option for future empty turns.
+Status: built 2026-11-29 (`--save-empty`). The first captures found the cause: a long quiet lead-in made Moonshine return nothing, and `trim.py` now cuts it. Later the same day a real speaker's clips failed the same way and Whisper read them, so the server also gained `--fallback-uri` (see AGENTS.md). Keep the option for future empty turns.
 
 ## Why this exists
 
