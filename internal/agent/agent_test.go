@@ -378,3 +378,11 @@ func TestAgent_ExpiredMessageLogsNoTiming(t *testing.T) {
 		t.Fatalf("agent timing lines = %v, want only one for message 2", lines)
 	}
 }
+
+func TestHints_TellTheModelToRecheckLiveState(t *testing.T) {
+	for name, hint := range map[string]string{"voice": VoiceHint, "ssh": SSHHint, "speak": SpeakHint} {
+		if !strings.Contains(hint, liveStateHint) {
+			t.Errorf("%s hint does not contain the live state hint", name)
+		}
+	}
+}
