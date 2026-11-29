@@ -134,18 +134,12 @@ func newHistoryManager(cfg *config.Config, llmClient llm.Client) (*history.Conve
 }
 
 func newNativeTools(cfg *config.Config) []llm.Tool {
-	openwrt.Register()
+	tools := []llm.Tool{
+		weather.NewTool(weather.NewClient(cfg.Weather.Latitude, cfg.Weather.Longitude)),
+		speedtest.NewTool(speedtest.NewClient()),
+	}
+	tools = append(tools, openwrt.NewTools()...)
 
-	weatherClient := weather.NewClient(
-		cfg.Weather.Latitude,
-		cfg.Weather.Longitude,
-	)
-	weather.Register(weatherClient)
-
-	speedtestClient := speedtest.NewClient()
-	speedtest.Register(speedtestClient)
-
-	tools := llm.GetTools()
 	slog.Info("native tools registered", "tool_count", len(tools))
 
 	return tools

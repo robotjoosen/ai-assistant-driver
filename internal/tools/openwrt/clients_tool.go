@@ -4,9 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type clientsTool struct{}
+
+// NewTools returns the tools that report this host's view of the network.
+func NewTools() []llm.Tool {
+	return []llm.Tool{&clientsTool{}, &networkStatusTool{}}
+}
 
 func (t *clientsTool) Name() string {
 	return "get_router_clients"

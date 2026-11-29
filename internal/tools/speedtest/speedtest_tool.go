@@ -4,10 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type speedtestTool struct {
 	client *Client
+}
+
+// NewTool returns the tool that measures the internet download speed.
+func NewTool(client *Client) llm.Tool {
+	return &speedtestTool{client: client}
 }
 
 func (t *speedtestTool) Name() string {

@@ -4,10 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 type weatherTool struct {
 	client *Client
+}
+
+// NewTool returns the tool that reports the weather at the client's location.
+func NewTool(client *Client) llm.Tool {
+	return &weatherTool{client: client}
 }
 
 func (t *weatherTool) Name() string {
