@@ -128,7 +128,7 @@ func (t *STTTranscriber) SendAudio(audioData []byte) error {
 	}
 
 	slog.Debug("sending audio-chunk to STT", "size", len(audioData))
-	event := wyoming.NewAudioChunkEvent(AudioSampleRate, AudioBitDepth, AudioChannels, 0, len(audioData))
+	event := wyoming.NewAudioChunkEvent(AudioSampleRate, AudioBitDepth, AudioChannels, 0)
 	if err := t.client.WriteEvent(event, audioData); err != nil {
 		t.drop()
 		return fmt.Errorf("failed to send audio-chunk: %w", err)

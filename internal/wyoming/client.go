@@ -74,7 +74,9 @@ func (c *Client) WriteEvent(event *Event, payload []byte) error {
 
 	slog.Debug("JSON line", "json", string(jsonLine))
 
-	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return fmt.Errorf("failed to set write deadline: %w", err)
+	}
 
 	if _, err := c.conn.Write(jsonLine); err != nil {
 		return fmt.Errorf("failed to write json line: %w", err)

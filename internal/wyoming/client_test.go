@@ -14,7 +14,7 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 		event   *Event
 		payload []byte
 	}{
-		{"data_and_payload", NewAudioChunkEvent(16000, 2, 1, 5, 4), []byte{1, 2, 3, 4}},
+		{"data_and_payload", NewAudioChunkEvent(16000, 2, 1, 5), []byte{1, 2, 3, 4}},
 		{"data_only", NewTranscribeEvent("en"), nil},
 		{"payload_only", &Event{Type: EventAudioChunk}, []byte("pcm")},
 		{"newline_in_data", NewSynthesizeEvent("one\ntwo"), nil},

@@ -424,10 +424,12 @@ func (c *ESPHomeClient) sendWithTypeID(msgTypeID uint64, msg proto.Message) erro
 	frame := buf.Bytes()
 	slog.Debug("→ sending raw message", "typeID", msgTypeID, "type", proto.MessageName(msg), "size", len(data), "frame", formatHex(frame))
 
-	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return fmt.Errorf("failed to set write deadline: %w", err)
+	}
 	if _, err := c.conn.Write(frame); err != nil {
 		slog.Error("send failed", "type", proto.MessageName(msg), "error", err)
-		return err
+		return fmt.Errorf("failed to send %s: %w", proto.MessageName(msg), err)
 	}
 
 	return nil

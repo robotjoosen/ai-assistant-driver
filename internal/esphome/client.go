@@ -36,36 +36,20 @@ func DefaultReconnectConfig() ReconnectConfig {
 // discoveredMaxDelay caps the timed retry when mDNS discovery is on.
 const discoveredMaxDelay = 30 * time.Second
 
+// VoiceAssistantPhase is what the device asks of the voice assistant. The device only sends
+// VoiceAssistantRequest (start or stop); event responses flow the other way.
 type VoiceAssistantPhase int
 
 const (
-	VoiceAssistantPhaseIdle VoiceAssistantPhase = iota
-	VoiceAssistantPhaseListening
-	VoiceAssistantPhaseThinking
-	VoiceAssistantPhaseReply
-	VoiceAssistantPhaseError
-	VoiceAssistantPhaseMuted
-	VoiceAssistantPhaseNotReady
+	VoiceAssistantPhaseListening VoiceAssistantPhase = iota
 	// VoiceAssistantPhaseStopped is the device asking to stop the run.
 	VoiceAssistantPhaseStopped
 )
 
 func (p VoiceAssistantPhase) String() string {
 	switch p {
-	case VoiceAssistantPhaseIdle:
-		return "idle"
 	case VoiceAssistantPhaseListening:
 		return "listening"
-	case VoiceAssistantPhaseThinking:
-		return "thinking"
-	case VoiceAssistantPhaseReply:
-		return "reply"
-	case VoiceAssistantPhaseError:
-		return "error"
-	case VoiceAssistantPhaseMuted:
-		return "muted"
-	case VoiceAssistantPhaseNotReady:
-		return "not_ready"
 	case VoiceAssistantPhaseStopped:
 		return "stopped"
 	default:
@@ -75,7 +59,6 @@ func (p VoiceAssistantPhase) String() string {
 
 type VoiceAssistantEvent struct {
 	Phase VoiceAssistantPhase
-	Error string
 }
 
 type AudioEvent struct {
@@ -346,8 +329,6 @@ func (c *Client) handleMessage(ec *ESPHomeClient, msg proto.Message) {
 	switch m := msg.(type) {
 	case *api.VoiceAssistantRequest:
 		c.handleVoiceAssistantRequest(ec, m)
-	case *api.VoiceAssistantEventResponse:
-		c.handleVoiceAssistantEvent(m)
 	case *api.VoiceAssistantAudio:
 		c.handleVoiceAssistantAudio(m)
 	case *api.ListEntitiesBinarySensorResponse:
@@ -368,39 +349,6 @@ func (c *Client) handleMessage(ec *ESPHomeClient, msg proto.Message) {
 		c.handleMediaPlayerState(m)
 	default:
 		slog.Debug("unhandled message", "type", proto.MessageName(msg))
-	}
-}
-
-func (c *Client) handleVoiceAssistantEvent(event *api.VoiceAssistantEventResponse) {
-	phase := VoiceAssistantPhaseIdle
-	errorMsg := ""
-
-	switch event.EventType {
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_ERROR:
-		phase = VoiceAssistantPhaseError
-		for _, d := range event.Data {
-			if d.Name == "error_code" {
-				errorMsg = d.Value
-			}
-		}
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_RUN_START:
-		phase = VoiceAssistantPhaseListening
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_VAD_START:
-		phase = VoiceAssistantPhaseThinking
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_STT_VAD_END:
-		phase = VoiceAssistantPhaseThinking
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_TTS_START:
-		phase = VoiceAssistantPhaseReply
-	case api.VoiceAssistantEvent_VOICE_ASSISTANT_RUN_END:
-		phase = VoiceAssistantPhaseIdle
-	}
-
-	slog.Info("voice assistant event", "phase", phase.String(), "error", errorMsg)
-
-	select {
-	case c.eventChannel <- VoiceAssistantEvent{Phase: phase, Error: errorMsg}:
-	default:
-		slog.Warn("event channel full, dropping event")
 	}
 }
 

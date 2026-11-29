@@ -17,9 +17,8 @@ const (
 )
 
 type Event struct {
-	Type          EventType      `json:"type"`
-	Data          map[string]any `json:"data,omitempty"`
-	PayloadLength int            `json:"payload_length,omitempty"`
+	Type EventType      `json:"type"`
+	Data map[string]any `json:"data,omitempty"`
 }
 
 type AudioStartData struct {
@@ -68,7 +67,7 @@ func NewAudioStartEvent(rate, width, channels int) *Event {
 	}
 }
 
-func NewAudioChunkEvent(rate, width, channels int, timestamp int, payloadLength int) *Event {
+func NewAudioChunkEvent(rate, width, channels int, timestamp int) *Event {
 	return &Event{
 		Type: EventAudioChunk,
 		Data: map[string]any{
@@ -77,7 +76,6 @@ func NewAudioChunkEvent(rate, width, channels int, timestamp int, payloadLength 
 			"channels":  channels,
 			"timestamp": timestamp,
 		},
-		PayloadLength: payloadLength,
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 )
 
 func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent) {
-	slog.Info("voice assistant event", "phase", event.Phase.String(), "error", event.Error)
+	slog.Info("voice assistant event", "phase", event.Phase.String())
 
 	switch event.Phase {
 	case esphome.VoiceAssistantPhaseListening:
