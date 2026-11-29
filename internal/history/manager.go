@@ -43,7 +43,7 @@ type ConversationManager struct {
 	aiClient    llm.Client
 }
 
-var SummarizationPromptTemplate = `Summarize this conversation concisely, preserving key information, preferences, and important details.
+const summarizationPromptTemplate = `Summarize this conversation concisely, preserving key information, preferences, and important details.
 Focus on facts the assistant should remember for future interactions. Keep it brief - 2-4 sentences.
 
 Previous summary (if any):
@@ -70,11 +70,6 @@ func NewConversationManager(storagePath string, aiClient llm.Client) (*Conversat
 	slog.Info("conversation manager initialized", "total_messages", mgr.totalCount, "has_summary", mgr.summary != "")
 
 	return mgr, nil
-}
-
-// AddMessage records an exchange with no known origin.
-func (m *ConversationManager) AddMessage(transcript, response string) {
-	m.AddMessageFrom("", transcript, response)
 }
 
 // AddMessageFrom records an exchange and the channel it came from.
@@ -147,12 +142,6 @@ func (m *ConversationManager) GetContext(transcript string) string {
 	return context
 }
 
-func (m *ConversationManager) GetSummary() string {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.summary
-}
-
 func (m *ConversationManager) summarize() {
 	m.mu.RLock()
 	bufferCopy := make([]Message, len(m.buffer))
@@ -165,7 +154,7 @@ func (m *ConversationManager) summarize() {
 		conversation += formatTurn(i+1, msg)
 	}
 
-	prompt := fmt.Sprintf(SummarizationPromptTemplate, currentSummary, conversation)
+	prompt := fmt.Sprintf(summarizationPromptTemplate, currentSummary, conversation)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
