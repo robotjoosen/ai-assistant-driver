@@ -604,13 +604,11 @@ func (c *ESPHomeClient) Close() error {
 
 	close(c.stopChan)
 
+	// conn stays set: senders read it without the lock, and a closed conn fails their writes.
 	if c.conn != nil {
-		c.conn.Close()
-		c.conn = nil
-	}
-
-	if c.apiConn != nil {
-		c.apiConn = nil
+		if err := c.conn.Close(); err != nil {
+			slog.Debug("closing ESPHome connection", "error", err)
+		}
 	}
 
 	c.wg.Wait()

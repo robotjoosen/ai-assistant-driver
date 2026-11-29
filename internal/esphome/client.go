@@ -211,7 +211,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	slog.Info("connected to ESPHome device", "address", address)
 	c.connected = true
 
-	go c.handleMessages()
+	go c.handleMessages(esphomeClient)
 	go c.handleCommands()
 
 	return nil
@@ -264,40 +264,65 @@ func (c *Client) StartReconnectionHandler(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-c.esphomeClient.ConnectionLost():
-				slog.Warn("connection lost, attempting to reconnect")
-				c.mu.Lock()
-				c.connected = false
-				c.esphomeClient = nil
-				c.mu.Unlock()
+			case <-c.connectionLost():
+			}
 
-				if err := c.ConnectWithRetry(ctx); err != nil {
-					slog.Error("reconnection failed", "error", err)
-					return
-				}
+			slog.Warn("connection lost, attempting to reconnect")
+			c.dropConnection()
 
-				slog.Info("successfully reconnected, re-subscribing to voice assistant")
-				if err := c.SubscribeVoiceAssistant(ctx); err != nil {
-					slog.Error("failed to re-subscribe to voice assistant", "error", err)
-					return
-				}
+			if err := c.ConnectWithRetry(ctx); err != nil {
+				slog.Error("reconnection failed", "error", err)
+				return
+			}
+
+			slog.Info("successfully reconnected, re-subscribing to voice assistant")
+			if err := c.SubscribeVoiceAssistant(ctx); err != nil {
+				slog.Error("failed to re-subscribe to voice assistant", "error", err)
+				return
 			}
 		}
 	}()
 }
 
-func (c *Client) handleMessages() {
+func (c *Client) connectionLost() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.esphomeClient.ConnectionLost()
+}
+
+// dropConnection closes the current connection, which also ends its handleMessages goroutine.
+func (c *Client) dropConnection() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.connected = false
+	if c.esphomeClient == nil {
+		return
+	}
+
+	if err := c.esphomeClient.Close(); err != nil {
+		slog.Warn("closing lost ESPHome connection", "error", err)
+	}
+	c.esphomeClient = nil
+}
+
+// handleMessages handles the messages of one connection until it is closed.
+func (c *Client) handleMessages(ec *ESPHomeClient) {
 	for {
 		select {
 		case <-c.stopChannel:
 			return
-		case msg := <-c.esphomeClient.Messages():
-			c.handleMessage(msg)
+		case msg, ok := <-ec.Messages():
+			if !ok {
+				return
+			}
+			c.handleMessage(ec, msg)
 		}
 	}
 }
 
-func (c *Client) handleMessage(msg proto.Message) {
+func (c *Client) handleMessage(ec *ESPHomeClient, msg proto.Message) {
 	if msg == nil {
 		return
 	}
@@ -306,7 +331,7 @@ func (c *Client) handleMessage(msg proto.Message) {
 
 	switch m := msg.(type) {
 	case *api.VoiceAssistantRequest:
-		c.handleVoiceAssistantRequest(m)
+		c.handleVoiceAssistantRequest(ec, m)
 	case *api.VoiceAssistantEventResponse:
 		c.handleVoiceAssistantEvent(m)
 	case *api.VoiceAssistantAudio:
@@ -453,7 +478,8 @@ func (c *Client) handleMediaPlayerState(state *api.MediaPlayerStateResponse) {
 	}
 }
 
-func (c *Client) handleVoiceAssistantRequest(req *api.VoiceAssistantRequest) {
+// handleVoiceAssistantRequest answers on ec, the connection the request came in on.
+func (c *Client) handleVoiceAssistantRequest(ec *ESPHomeClient, req *api.VoiceAssistantRequest) {
 	if req.Start {
 		slog.Info("voice assistant start request received", "conversation_id", req.ConversationId)
 
@@ -462,7 +488,7 @@ func (c *Client) handleVoiceAssistantRequest(req *api.VoiceAssistantRequest) {
 			Error: false,
 		}
 
-		if err := c.esphomeClient.SendMessage(msgVoiceAssistantResponse, response); err != nil {
+		if err := ec.SendMessage(msgVoiceAssistantResponse, response); err != nil {
 			slog.Error("failed to send VoiceAssistantResponse", "error", err)
 			return
 		}
