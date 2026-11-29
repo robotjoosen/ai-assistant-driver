@@ -1,6 +1,6 @@
 # Capture the audio of empty Moonshine transcripts
 
-Status: not built, 2026-11-28. Build it when the trigger below fires.
+Status: built 2026-11-29 (`--save-empty`). The first captures found the cause: a long quiet lead-in made Moonshine return nothing, and `trim.py` now cuts it. Keep the option for future empty turns.
 
 ## Why this exists
 

@@ -15,6 +15,7 @@ import asyncio
 import logging
 import time
 from functools import partial
+from pathlib import Path
 
 import numpy as np
 from moonshine_onnx import MoonshineOnnxModel, load_tokenizer
@@ -23,6 +24,9 @@ from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStop
 from wyoming.event import Event
 from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
 from wyoming.server import AsyncEventHandler, AsyncServer
+
+from capture import save_empty_audio
+from trim import trim_silence
 
 LOGGER = logging.getLogger("wyoming_moonshine")
 
@@ -42,7 +46,7 @@ class Engine:
         self.transcribe(np.zeros(SAMPLE_RATE, dtype=np.int16).tobytes())
 
     def transcribe(self, pcm: bytes) -> str:
-        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        audio = trim_silence(np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0)
         if audio.size == 0:
             return ""
 
@@ -52,11 +56,12 @@ class Engine:
 
 
 class Handler(AsyncEventHandler):
-    def __init__(self, info: Info, engine: Engine, *args, **kwargs) -> None:
+    def __init__(self, info: Info, engine: Engine, save_empty: Path | None, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
 
         self.info_event = info.event()
         self.engine = engine
+        self.save_empty = save_empty
         self.converter = AudioChunkConverter(rate=SAMPLE_RATE, width=SAMPLE_WIDTH, channels=CHANNELS)
         self.audio = bytearray()
 
@@ -93,6 +98,11 @@ class Handler(AsyncEventHandler):
                 len(text),
             )
 
+            if not text and self.save_empty is not None:
+                saved = save_empty_audio(self.save_empty, pcm)
+                if saved is not None:
+                    LOGGER.info("saved empty-result audio to %s", saved.name)
+
             try:
                 await self.write_event(Transcript(text=text).event())
             except ConnectionError:
@@ -108,6 +118,12 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--uri", required=True, help="for example tcp://127.0.0.1:10301")
     parser.add_argument("--model", default="moonshine/base", help="moonshine/tiny or moonshine/base")
+    parser.add_argument(
+        "--save-empty",
+        type=Path,
+        metavar="DIR",
+        help="keep the audio of the 10 newest requests that returned no text, for listening",
+    )
     parser.add_argument("--debug", action="store_true")
     args = parser.parse_args()
 
@@ -139,7 +155,7 @@ async def main() -> None:
     engine = Engine(args.model)
     LOGGER.info("ready")
 
-    await AsyncServer.from_uri(args.uri).run(partial(Handler, info, engine))
+    await AsyncServer.from_uri(args.uri).run(partial(Handler, info, engine, args.save_empty))
 
 
 if __name__ == "__main__":

@@ -449,10 +449,13 @@ at a time and compare against the same questions, so you know which change helpe
 - Unanswered inbox messages are lost on restart (no durable inbox).
 - Ollama speech is not used (Linux support pending, not available on Ollama Cloud as of Oct 2026).
   Piper and the speech-to-text service still run as Wyoming services on the Pi or elsewhere.
-- Moonshine is English only. It returned an empty transcript for two live turns on 2026-11-28 whose
-  cause is not known. The daemon ends the voice session and the owner repeats the command. The
-  [capture design](./docs/superpowers/specs/2026-11-28-moonshine-empty-transcript-capture.md)
-  says when to investigate and how.
+- Moonshine is English only. On 2026-11-29 it returned an empty transcript for clips that held
+  clear speech after more than a second of faint hiss at the start (the device streams audio from
+  the wake word). The server now cuts the quiet lead-in and tail (`deploy/wyoming-moonshine/trim.py`)
+  before transcribing; the saved failing clips all read correctly after that. A turn can still end
+  empty when the clip holds no speech at all. `--save-empty DIR` keeps the audio of such turns (the
+  10 newest) so they can be listened to; see the
+  [capture design](./docs/superpowers/specs/2026-11-28-moonshine-empty-transcript-capture.md).
 
 ---
 
