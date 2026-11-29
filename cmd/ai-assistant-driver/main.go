@@ -57,7 +57,7 @@ func main() {
 
 	shutdownMgr := shutdown.New()
 
-	esphomeClient, err := connectToESPHome(shutdownMgr.Context(), cfg.ESPHomeAddress)
+	esphomeClient, err := connectToESPHome(shutdownMgr.Context(), cfg.ESPHomeAddress, cfg.ESPHomeName)
 	if err != nil {
 		slog.Error("setup failed", "error", err)
 		shutdownMgr.Cancel()

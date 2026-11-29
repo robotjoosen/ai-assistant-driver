@@ -87,7 +87,7 @@ func TestGetLogLevel(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
-	if ErrESPHomeAddressRequired.Error() != "ESP_HOME_ADDRESS is required" {
+	if ErrESPHomeAddressRequired.Error() != "ESP_HOME_ADDRESS or ESP_HOME_NAME is required" {
 		t.Error("ErrESPHomeAddressRequired message mismatch")
 	}
 }

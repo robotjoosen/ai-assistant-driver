@@ -293,11 +293,13 @@ The Wyoming service can be configured with the following environment variables:
 
 ## Agent Daemon Configuration
 
-Variables are read from the environment or a `.env` file (see `.env.example`). `ESP_HOME_ADDRESS`
-and `LLM_MODEL` are required.
+Variables are read from the environment or a `.env` file (see `.env.example`). `LLM_MODEL` and
+one of `ESP_HOME_ADDRESS` or `ESP_HOME_NAME` are required.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `ESP_HOME_ADDRESS` | empty | `host:port` of the device's native API. |
+| `ESP_HOME_NAME` | empty | The device's node name (the mDNS instance of `_esphomelib._tcp`). The daemon listens for the device's mDNS announcements: it connects as soon as the device appears and follows an address change, so no DHCP reservation is needed. Needs multicast to reach the host (same LAN). A timed retry stays as the fallback and slows to 30 s when a name is set (0.5 s to 5 s without one); with only a name, the daemon waits for the first announcement. |
 | `LLM_URL` | empty | Base URL of the Ollama API. Takes precedence over `LLM_HOST`/`LLM_PORT`. For Ollama Cloud use `https://ollama.com`. |
 | `LLM_API_KEY` | empty | API key sent to the LLM endpoint (needed for Ollama Cloud). |
 | `LLM_HOST` / `LLM_PORT` | `localhost` / `11434` | Used only when `LLM_URL` is empty. |

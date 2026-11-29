@@ -12,13 +12,16 @@ import (
 )
 
 var (
-	ErrESPHomeAddressRequired = errors.New("ESP_HOME_ADDRESS is required")
+	ErrESPHomeAddressRequired = errors.New("ESP_HOME_ADDRESS or ESP_HOME_NAME is required")
 	ErrLLMModelRequired       = errors.New("LLM_MODEL is required")
 )
 
 type Config struct {
 	ESPHomeAddress string `env:"ESP_HOME_ADDRESS"`
-	LogLevel       string `env:"LOG_LEVEL"`
+	// ESPHomeName is the device's node name. When set, the daemon finds the device over mDNS
+	// and follows it when its address changes; ESPHomeAddress is then only the first guess.
+	ESPHomeName string `env:"ESP_HOME_NAME"`
+	LogLevel    string `env:"LOG_LEVEL"`
 	// MCPServers is a JSON array of MCP server definitions, parsed by mcp.ParseServers.
 	MCPServers     string `env:"MCP_SERVERS"`
 	Conversational ConversationalConfig
@@ -159,7 +162,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	if cfg.ESPHomeAddress == "" {
+	if cfg.ESPHomeAddress == "" && cfg.ESPHomeName == "" {
 		return nil, ErrESPHomeAddressRequired
 	}
 

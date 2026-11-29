@@ -38,10 +38,13 @@ func loadConfiguration() (*config.Config, error) {
 	return cfg, nil
 }
 
-func connectToESPHome(shutdownCtx context.Context, address string) (*esphome.Client, error) {
-	slog.Info("connecting to ESPHome device", "address", address)
+func connectToESPHome(shutdownCtx context.Context, address, name string) (*esphome.Client, error) {
+	slog.Info("connecting to ESPHome device", "address", address, "name", name)
 
 	client := esphome.NewClient(address)
+	if name != "" {
+		client.StartDiscovery(shutdownCtx, name)
+	}
 
 	if err := client.ConnectWithRetry(shutdownCtx); err != nil {
 		return nil, fmt.Errorf("failed to connect to ESPHome device: %w", err)

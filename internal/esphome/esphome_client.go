@@ -75,8 +75,10 @@ type ESPHomeClient struct {
 
 func NewESPHomeClient(address string) *ESPHomeClient {
 	return &ESPHomeClient{
-		address:      address,
-		msgChan:      make(chan proto.Message, 10),
+		address: address,
+		// Sized for the entity list the device sends right after connecting, before the handler
+		// catches up; at 10 the daemon dropped about 5 entity messages on every connect.
+		msgChan:      make(chan proto.Message, 256),
 		stopChan:     make(chan struct{}),
 		disconnected: make(chan struct{}, 1),
 		pendingReqs:  make(map[uint64]*pendingRequest),
@@ -369,19 +371,23 @@ func (c *ESPHomeClient) Login(password string) error {
 func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID uint64) (proto.Message, error) {
 	slog.Debug("→ sending message (waiting)", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 
-	if err := c.apiConn.Write(msg); err != nil {
-		slog.Error("write failed", "type", proto.MessageName(msg), "error", err)
-		return nil, err
-	}
-
 	responseChan := make(chan proto.Message, 1)
 
+	// Register before writing: a fast reply would otherwise miss the waiter and cost a 10 s timeout.
 	c.pendingMu.Lock()
 	c.pendingReqs[responseTypeID] = &pendingRequest{
 		responseTypeID: responseTypeID,
 		responseChan:   responseChan,
 	}
 	c.pendingMu.Unlock()
+
+	if err := c.apiConn.Write(msg); err != nil {
+		c.pendingMu.Lock()
+		delete(c.pendingReqs, responseTypeID)
+		c.pendingMu.Unlock()
+		slog.Error("write failed", "type", proto.MessageName(msg), "error", err)
+		return nil, err
+	}
 
 	select {
 	case resp := <-responseChan:

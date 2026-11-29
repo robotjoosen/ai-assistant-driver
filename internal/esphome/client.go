@@ -14,6 +14,7 @@ import (
 
 var (
 	ErrNotConnected = errors.New("not connected to ESPHome device")
+	ErrNoAddress    = errors.New("no ESPHome device address known yet")
 )
 
 type ReconnectConfig struct {
@@ -24,11 +25,16 @@ type ReconnectConfig struct {
 
 func DefaultReconnectConfig() ReconnectConfig {
 	return ReconnectConfig{
-		InitialDelay: 1 * time.Second,
-		MaxDelay:     30 * time.Second,
+		// A failed dial to a vanished LAN host already takes about 3 s (no route to host), so
+		// a low cap keeps the wait after the device returns to a few seconds, not 30.
+		InitialDelay: 500 * time.Millisecond,
+		MaxDelay:     5 * time.Second,
 		Multiplier:   2.0,
 	}
 }
+
+// discoveredMaxDelay caps the timed retry when mDNS discovery is on.
+const discoveredMaxDelay = 30 * time.Second
 
 type VoiceAssistantPhase int
 
@@ -86,7 +92,9 @@ type MediaPlayerEvent struct {
 
 type Client struct {
 	mu                   sync.Mutex
+	addrMu               sync.RWMutex
 	address              string
+	wake                 chan struct{}
 	connected            bool
 	closed               bool
 	esphomeClient        *ESPHomeClient
@@ -114,6 +122,7 @@ func NewClient(address string, reconnectConfig ...ReconnectConfig) *Client {
 
 	return &Client{
 		address:              address,
+		wake:                 make(chan struct{}, 1),
 		eventChannel:         make(chan VoiceAssistantEvent, 10),
 		audioChannel:         make(chan AudioEvent, 100),
 		mediaPlayerChannel:   make(chan MediaPlayerEvent, 10),
@@ -128,6 +137,39 @@ func NewClient(address string, reconnectConfig ...ReconnectConfig) *Client {
 	}
 }
 
+// Address returns the address the client dials: the configured one, or the last one discovered.
+func (c *Client) Address() string {
+	c.addrMu.RLock()
+	defer c.addrMu.RUnlock()
+
+	return c.address
+}
+
+// StartDiscovery follows the device called name over mDNS. Each announcement updates the address
+// and cuts the current retry wait short, so the client connects as soon as the device is back.
+// Discovery does the fast work, so the timed retry only backs the announcements up and slows
+// to discoveredMaxDelay. Call it before ConnectWithRetry.
+func (c *Client) StartDiscovery(ctx context.Context, name string) {
+	c.reconnectConfig.MaxDelay = max(c.reconnectConfig.MaxDelay, discoveredMaxDelay)
+	go Discover(ctx, name, c.setAddress)
+}
+
+func (c *Client) setAddress(address string) {
+	c.addrMu.Lock()
+	changed := c.address != address
+	c.address = address
+	c.addrMu.Unlock()
+
+	if changed {
+		slog.Info("discovered ESPHome device", "address", address)
+	}
+
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+}
+
 func (c *Client) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -136,9 +178,14 @@ func (c *Client) Connect(ctx context.Context) error {
 		return nil
 	}
 
-	slog.Info("connecting to ESPHome device", "address", c.address)
+	address := c.Address()
+	if address == "" {
+		return ErrNoAddress
+	}
 
-	esphomeClient := NewESPHomeClient(c.address)
+	slog.Info("connecting to ESPHome device", "address", address)
+
+	esphomeClient := NewESPHomeClient(address)
 	esphomeClient.clientID = "ai-assistant-driver"
 
 	if err := esphomeClient.Connect(ctx); err != nil {
@@ -161,7 +208,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	}
 
 	c.esphomeClient = esphomeClient
-	slog.Info("connected to ESPHome device", "address", c.address)
+	slog.Info("connected to ESPHome device", "address", address)
 	c.connected = true
 
 	go c.handleMessages()
@@ -183,12 +230,12 @@ func (c *Client) ConnectWithRetry(ctx context.Context) error {
 
 		err := c.Connect(ctx)
 		if err == nil {
-			slog.Info("connected to ESPHome device", "address", c.address)
+			slog.Info("connected to ESPHome device", "address", c.Address())
 			return nil
 		}
 
 		slog.Warn("failed to connect to ESPHome device, retrying",
-			"address", c.address,
+			"address", c.Address(),
 			"error", err,
 			"next_retry", delay)
 
@@ -196,6 +243,11 @@ func (c *Client) ConnectWithRetry(ctx context.Context) error {
 		case <-ctx.Done():
 			slog.Info("connection cancelled during retry wait")
 			return ctx.Err()
+		case <-c.wake:
+			// The device was just seen: retry now and keep the delay short, because its API
+			// port may open a moment after it announces itself.
+			delay = c.reconnectConfig.InitialDelay
+			continue
 		case <-time.After(delay):
 		}
 
