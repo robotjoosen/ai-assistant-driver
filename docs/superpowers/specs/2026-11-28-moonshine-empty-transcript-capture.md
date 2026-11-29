@@ -1,10 +1,12 @@
 # Capture the audio of empty Moonshine transcripts
 
+The Moonshine server now lives in its own repository, [robotjoosen/wyoming-moonshine](https://github.com/robotjoosen/wyoming-moonshine); this design is kept as the record of why `--save-empty` exists.
+
 Status: built 2026-11-29 (`--save-empty`). The first captures found the cause: a long quiet lead-in made Moonshine return nothing, and `trim.py` now cuts it. Later the same day a real speaker's clips failed the same way and Whisper read them, so the server also gained `--fallback-uri` (see AGENTS.md). Keep the option for future empty turns.
 
 ## Why this exists
 
-On 2026-11-28 the Moonshine server (`deploy/wyoming-moonshine/server.py`) returned an empty transcript for two spoken turns, although the daemon had detected speech in both. One turn had 6.54 s of audio, of which 5.04 s was speech. The other had 1.25 s of audio, of which 0.77 s was speech. The daemon logged `no transcript received, ending the voice session`, the device went back to idle, and the owner had to repeat the command.
+On 2026-11-28 the Moonshine server (`server.py`, then in `deploy/wyoming-moonshine`) returned an empty transcript for two spoken turns, although the daemon had detected speech in both. One turn had 6.54 s of audio, of which 5.04 s was speech. The other had 1.25 s of audio, of which 0.77 s was speech. The daemon logged `no transcript received, ending the voice session`, the device went back to idle, and the owner had to repeat the command.
 
 The cause is unknown. A test with synthetic clips ruled out low volume, because `moonshine/base` transcribed the same clip correctly at 1% of its original amplitude. Three explanations remain. The audio may not have been English, and Moonshine base is English only. The audio may have been noise or a cough. Or the model may have failed on English speech it should read.
 
@@ -85,4 +87,4 @@ The files are recordings of the owner's voice. They stay on the Pi, in a private
 
 ## Implementation notes
 
-The change is about 30 lines of Python in `deploy/wyoming-moonshine/server.py`. Put the saving and trimming in one function that takes the directory, the audio, and the number of files to keep, so a unit test can check the rule that only the 10 newest files remain. The server has no tests today, so that test would be the first in `deploy/wyoming-moonshine/`.
+The change is about 30 lines of Python in `server.py`. Put the saving and trimming in one function that takes the directory, the audio, and the number of files to keep, so a unit test can check the rule that only the 10 newest files remain. The server has no tests today, so that test would be the first in `deploy/wyoming-moonshine/`.
