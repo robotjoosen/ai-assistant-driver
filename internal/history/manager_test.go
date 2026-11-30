@@ -240,10 +240,24 @@ func TestConversationManager_SummarizationTrigger(t *testing.T) {
 		mgr.AddMessageFrom("", "Message", "Response")
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, 5*time.Second, func() bool { return summaryOf(mgr) == "This is a summary." })
+}
 
-	if got := summaryOf(mgr); got != "This is a summary." {
-		t.Errorf("expected summary 'This is a summary.', got %q", got)
+// waitFor polls condition until it holds, failing the test when timeout passes first.
+func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
+	t.Helper()
+
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+
+	deadline := time.After(timeout)
+
+	for !condition() {
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			t.Fatalf("condition not met within %s", timeout)
+		}
 	}
 }
 
