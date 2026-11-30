@@ -311,6 +311,23 @@ func (s *Server) readLoop(sess *session) {
 
 	if err := scanner.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
 		slog.Warn("reading chat client", "session", sess.id, "error", err)
+
+		if errors.Is(err, bufio.ErrTooLong) {
+			tellTooLong(sess)
+		}
+	}
+}
+
+// tellTooLong writes the error frame directly: the session closes as soon as readLoop returns,
+// before writeLoop would send a queued frame. One Encode is one Write, and net.Conn serializes
+// Writes, so it cannot interleave with writeLoop.
+func tellTooLong(sess *session) {
+	frame := Frame{
+		Kind: KindError,
+		Text: fmt.Sprintf("message too long (limit %d bytes), closing the connection", maxLineBytes),
+	}
+	if err := json.NewEncoder(sess.conn).Encode(frame); err != nil {
+		slog.Debug("writing chat frame", "session", sess.id, "error", err)
 	}
 }
 

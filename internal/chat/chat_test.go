@@ -280,6 +280,55 @@ func TestServer_AcceptsLongLine(t *testing.T) {
 	}
 }
 
+func TestRunClient_PrintsErrorForOversizedLine(t *testing.T) {
+	inbox := newFakeInbox()
+	_, path := startServer(t, inbox)
+
+	ctx, cancel := context.WithTimeout(context.Background(), testDeadline)
+	defer cancel()
+
+	inRead, inWrite := io.Pipe()
+	outRead, outWrite := io.Pipe()
+	runDone := make(chan error, 1)
+	go func() {
+		err := RunClient(ctx, path, inRead, outWrite, false)
+		if closeErr := outWrite.Close(); closeErr != nil {
+			t.Errorf("closing output: %v", closeErr)
+		}
+		runDone <- err
+	}()
+
+	// JSON escapes '<' as \u003c, so this line fits the client's scanner but its frame does not
+	// fit the server's.
+	oversized := strings.Repeat("<", maxLineBytes/4) + "\n"
+	go func() {
+		if _, err := io.WriteString(inWrite, oversized); err != nil {
+			t.Errorf("writing input: %v", err)
+		}
+	}()
+
+	output, err := io.ReadAll(outRead)
+	if err != nil {
+		t.Fatalf("reading output: %v", err)
+	}
+	if !strings.Contains(string(output), "error: message too long") {
+		t.Errorf("output = %q, want the daemon's message-too-long error", output)
+	}
+
+	select {
+	case err := <-runDone:
+		if err == nil {
+			t.Error("RunClient returned nil, want an error for the closed connection")
+		}
+	case <-time.After(testDeadline):
+		t.Fatal("RunClient did not return after the daemon closed the connection")
+	}
+
+	if err := inWrite.Close(); err != nil {
+		t.Errorf("closing input: %v", err)
+	}
+}
+
 func TestServer_InboxFullSendsErrorFrame(t *testing.T) {
 	inbox := newFakeInbox()
 	inbox.err = agent.ErrInboxFull
