@@ -178,6 +178,13 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 			return nil, fmt.Errorf("failed to read event: %w", err)
 		}
 
+		if event.Type == wyoming.EventError {
+			t.mu.Lock()
+			t.drop()
+			t.mu.Unlock()
+			return nil, fmt.Errorf("STT service reported an error: %v", event.Data["text"])
+		}
+
 		if event.Type != wyoming.EventTranscript {
 			slog.Debug("skipping event while waiting for transcript", "type", event.Type)
 			continue

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,5 +187,37 @@ func TestSTTTranscriber_RecvSkipsEventsBeforeTheTranscript(t *testing.T) {
 
 	if transcript == nil || transcript.Text != "turn on the light" {
 		t.Errorf("Recv() = %+v, want the transcript event's text", transcript)
+	}
+}
+
+func TestSTTTranscriber_RecvReturnsAnErrorEvent(t *testing.T) {
+	// The fake keeps the connection open, so only the error event can end the wait early.
+	host, port := fakeSTT(t, [][2]string{
+		{"error", `{"text":"model failed","code":"engine"}`},
+	})
+
+	transcriber, err := NewTranscriber(config.ConversationalConfig{Host: host, Port: port}, config.VadConfig{})
+	if err != nil {
+		t.Fatalf("NewTranscriber() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := transcriber.Close(); err != nil {
+			t.Logf("closing transcriber: %v", err)
+		}
+	})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := transcriber.Recv()
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "model failed") {
+			t.Errorf("Recv() error = %v, want the server's error text", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Recv() kept waiting after the server sent an error event")
 	}
 }
