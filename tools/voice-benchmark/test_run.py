@@ -64,7 +64,7 @@ class AudioTest(unittest.TestCase):
     def seg(self, start, end, text):
         return {"start_s": start, "end_s": end, "text": text}
 
-    def test_match_audio_pairs_question_and_following_reply_by_position(self):
+    def test_match_audio_pairs_question_and_following_reply_by_time(self):
         segments = [
             self.seg(1.0, 1.7, "Ok, now do."),
             self.seg(3.0, 4.0, "Scald a word banana"),  # misheard on the recording, still the question
@@ -74,7 +74,8 @@ class AudioTest(unittest.TestCase):
             self.seg(14.0, 15.0, "Tell me a short joke."),
             self.seg(16.0, 20.0, ""),  # a reply the transcriber could not read is still a reply
         ]
-        found = run.match_audio([{"text": "a"}, {"text": "b"}], segments)
+        asked = [{"wake_s": 1.0, "question_s": 3.0}, {"wake_s": 12.0, "question_s": 14.0}]
+        found = run.match_audio(asked, segments)
         self.assertEqual(found[0]["question"]["end_s"], 4.0)
         self.assertEqual(found[0]["reply"]["start_s"], 6.0)
         self.assertEqual(found[1]["question"]["end_s"], 15.0)
@@ -86,7 +87,7 @@ class AudioTest(unittest.TestCase):
             self.seg(1.0, 1.7, "Ok, now do."), self.seg(3.0, 4.0, "question"),
             self.seg(6.0, 9.0, "first sentence"), self.seg(11.0, 14.0, "second sentence"),
         ]
-        found = run.match_audio([{"text": "a"}], segments)[0]
+        found = run.match_audio([{"wake_s": 1.0, "question_s": 3.0}], segments)[0]
         self.assertEqual([r["text"] for r in found["replies"]], ["first sentence", "second sentence"])
 
     def test_match_audio_handles_a_wake_phrase_that_ran_into_the_question(self):
@@ -94,28 +95,35 @@ class AudioTest(unittest.TestCase):
             self.seg(1.0, 4.6, "Okay, Nadu. How loud is the speaker?"),
             self.seg(8.0, 10.0, "Volume is 60 percent."),
         ]
-        found = run.match_audio([{"text": "a"}], segments)[0]
+        found = run.match_audio([{"wake_s": 1.0, "question_s": 2.5}], segments)[0]
         self.assertEqual(found["question"]["end_s"], 4.6)
         self.assertEqual(found["reply"]["start_s"], 8.0)
 
-    def test_a_reply_that_starts_with_okay_is_not_a_wake_phrase(self):
+    def test_a_reply_that_sounds_like_the_wake_phrase_stays_a_reply(self):
         segments = [
-            self.seg(1.0, 1.7, "Ok, now do."), self.seg(3.0, 4.0, "question"),
-            self.seg(6.0, 8.0, "Okay, here is a joke."),
+            self.seg(1.0, 1.7, "Ok, now do."), self.seg(3.0, 4.0, "What is the weather?"),
+            self.seg(6.0, 8.0, "Okay, nine degrees and cloudy."),
+            self.seg(12.0, 12.7, "Okay, nabu."), self.seg(14.0, 15.0, "Tell me a short joke."),
+            self.seg(16.0, 20.0, "Why did the chicken cross the road?"),
         ]
-        found = run.match_audio([{"text": "a"}], segments)[0]
-        self.assertEqual(found["reply"]["start_s"], 6.0)
+        asked = [{"wake_s": 1.0, "question_s": 3.0}, {"wake_s": 12.0, "question_s": 14.0}]
+        found = run.match_audio(asked, segments)
+        self.assertEqual(found[0]["question"]["start_s"], 3.0)
+        self.assertEqual([r["start_s"] for r in found[0]["replies"]], [6.0])
+        self.assertEqual(found[1]["question"]["start_s"], 14.0)
+        self.assertEqual(found[1]["reply"]["start_s"], 16.0)
 
     def test_match_audio_does_not_take_the_next_wake_phrase_as_a_reply(self):
         segments = [
             self.seg(1.0, 1.7, "Ok, now do."), self.seg(3.0, 4.0, "question"),
             self.seg(9.0, 9.7, "Ok navu."), self.seg(11.0, 12.0, "question two"),
         ]
-        found = run.match_audio([{"text": "a"}, {"text": "b"}], segments)
+        asked = [{"wake_s": 1.0, "question_s": 3.0}, {"wake_s": 9.0, "question_s": 11.0}]
+        found = run.match_audio(asked, segments)
         self.assertIsNone(found[0]["reply"])
 
     def test_match_audio_leaves_missing_turns_empty(self):
-        found = run.match_audio([{"text": "a"}], [self.seg(0, 2, "noise")])[0]
+        found = run.match_audio([{"wake_s": 10.0, "question_s": 12.0}], [self.seg(0, 2, "noise")])[0]
         self.assertIsNone(found["question"])
 
     def test_stats(self):

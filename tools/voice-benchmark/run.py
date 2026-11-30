@@ -162,38 +162,39 @@ def match_turns(questions: list[dict], turns: list[dict]) -> list[dict | None]:
 # --------------------------------------------------------------- audio matching
 
 
-# The transcriber hears "Okay Nabu" as "Ok, now do", "Ok navu", "Okay, Nadu" and so on.
-WAKE_WORD = re.compile(r"^ok(ay)?,?\s+(n\w*|now)\b", re.IGNORECASE)
-MAX_WAKE_SECONDS = 1.2  # longer means the wake phrase and the question ran together
+# The offsets in `asked` count from when ffmpeg was launched and capture starts a little later, so
+# segments run slightly early against them. A reply ends at least --settle seconds before the next
+# wake phrase, so this much slack cannot pull in a neighbouring turn.
+SLACK_SECONDS = 1.0
 MIN_REPLY_SECONDS = 0.3
 
 
-def match_audio(questions: list[dict], segments: list[dict]) -> list[dict]:
-    """Find, for each question, the segment where it was spoken and the segment holding the reply.
+def match_audio(asked: list[dict], segments: list[dict]) -> list[dict]:
+    """Find, for each question, the segment where it was spoken and the segments holding the reply.
 
-    Every turn is recorded as wake phrase, question, reply. The wake phrase is a segment whose
-    transcript starts like "Ok, now do". Normally the question is the next segment; when the two ran
-    together in one long segment, that segment is the question. The reply is the first sound of at
-    least 0.3 s after the question and before the next wake phrase; a long chunked reply can show up as
-    several such sounds, and `replies` lists all of them. Matching by position, not by
-    words, keeps a misheard question from breaking the pairing.
+    `asked` gives, per question, when the wake phrase (`wake_s`) and the question (`question_s`)
+    started, in seconds from the start of the recording. The question is the last segment that
+    starts by then: the question itself, or the wake phrase when the two ran together in one
+    segment. The reply is every sound of at least 0.3 s after it and before the next wake phrase; a
+    long chunked reply can show up as several, and `replies` lists all of them. Pairing by time, not
+    by words, keeps a misheard question, or a reply that sounds like the wake phrase ("Okay, nine
+    degrees"), from shifting the pairing.
     """
-    wakes = [i for i, seg in enumerate(segments) if WAKE_WORD.match(seg["text"])]
     results = []
-    for n in range(len(questions)):
+    for n, turn in enumerate(asked):
         found = {"question": None, "reply": None, "replies": []}
-        if n < len(wakes):
-            wake = segments[wakes[n]]
-            merged = wake["end_s"] - wake["start_s"] > MAX_WAKE_SECONDS
-            question_index = wakes[n] if merged else wakes[n] + 1
-            limit = wakes[n + 1] if n + 1 < len(wakes) else len(segments)
-            if question_index < limit:
-                found["question"] = segments[question_index]
-                found["replies"] = [
-                    seg for seg in segments[question_index + 1 : limit]
-                    if seg["end_s"] - seg["start_s"] >= MIN_REPLY_SECONDS
-                ]
-                found["reply"] = found["replies"][0] if found["replies"] else None
+        end = asked[n + 1]["wake_s"] - SLACK_SECONDS if n + 1 < len(asked) else float("inf")
+        spoken = [
+            i for i, seg in enumerate(segments)
+            if turn["wake_s"] - SLACK_SECONDS <= seg["start_s"] <= turn["question_s"] + SLACK_SECONDS
+        ]
+        if spoken:
+            found["question"] = segments[spoken[-1]]
+            found["replies"] = [
+                seg for seg in segments[spoken[-1] + 1 :]
+                if seg["start_s"] < end and seg["end_s"] - seg["start_s"] >= MIN_REPLY_SECONDS
+            ]
+            found["reply"] = found["replies"][0] if found["replies"] else None
         results.append(found)
     return results
 
@@ -280,6 +281,7 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
          "-af", f"volume={args.mic_gain_db}dB,alimiter=limit=0.95", "-ac", "1", "-ar", "16000", str(recording)],
         stdin=subprocess.PIPE,
     )
+    recording_started = time.time()
     time.sleep(1.5)
 
     asked = []
@@ -289,7 +291,7 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
             outcomes = count("voice timing") + count("no transcript received")
             ends = count("sending voice assistant end event to ESPHome")
 
-            speak(spec["voice"], spec["wake_phrase"])
+            wake_at, _ = speak(spec["voice"], spec["wake_phrase"])
             time.sleep(0.8)
             said_at, said_until = speak(spec["voice"], question["text"])
 
@@ -304,7 +306,12 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
 
             for message in history_since(host, start_utc):
                 seen[message["timestamp"]] = message
-            asked.append({"id": question["id"], "said_for_s": round(said_until - said_at, 2)})
+            asked.append({
+                "id": question["id"],
+                "said_for_s": round(said_until - said_at, 2),
+                "wake_s": round(wake_at - recording_started, 2),
+                "question_s": round(said_at - recording_started, 2),
+            })
             print(f"  question {question['id']:>2} done: {question['text']}")
             time.sleep(args.settle)
     finally:
@@ -532,7 +539,7 @@ def main() -> None:
     matched = match_turns(spec["questions"], turns)
     history = run["history"]
     analysis = analyze_recording(args.host, recording)
-    audio = match_audio(spec["questions"], analysis["segments"])
+    audio = match_audio(run["asked"], analysis["segments"])
 
     rows = build_rows(spec, run, matched, audio, history)
     summary = {metric: stats([r.get(metric) for r in rows]) for metric in METRICS}
