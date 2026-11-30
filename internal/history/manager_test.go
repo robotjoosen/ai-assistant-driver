@@ -264,8 +264,10 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 	tempDir := t.TempDir()
 
+	// A failed call that still returns text: the text must not become the summary.
 	mockClient := &mockLLMClient{
-		err: assertAnError(),
+		response: "leaked partial summary",
+		err:      assertAnError(),
 	}
 
 	mgr, err := NewConversationManager(tempDir, mockClient)
@@ -273,9 +275,11 @@ func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	for i := 0; i < 10; i++ {
+	// Below the summary trigger, so the only summarize call is the synchronous one below.
+	for i := 0; i < 9; i++ {
 		mgr.AddMessageFrom("", "Message", "Response")
 	}
+	mgr.summarize()
 
 	if got := summaryOf(mgr); got != "" {
 		t.Errorf("expected summary to remain empty on error, got %q", got)
