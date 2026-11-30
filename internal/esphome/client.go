@@ -159,6 +159,10 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	if c.closed {
+		return ErrClientClosed
+	}
+
 	if c.connected {
 		return nil
 	}
@@ -218,6 +222,10 @@ func (c *Client) ConnectWithRetry(ctx context.Context) error {
 		if err == nil {
 			slog.Info("connected to ESPHome device", "address", c.Address())
 			return nil
+		}
+
+		if errors.Is(err, ErrClientClosed) {
+			return err
 		}
 
 		slog.Warn("failed to connect to ESPHome device, retrying",
