@@ -84,7 +84,7 @@ func (c *Client) measureLatency(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("requesting latency probe: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
 	return int(time.Since(connected).Milliseconds()), nil
 }
@@ -104,7 +104,7 @@ func (c *Client) measureDownloadSpeed(ctx context.Context) (float64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("requesting download: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("unexpected status: %d", resp.StatusCode)
@@ -126,4 +126,10 @@ func (c *Client) measureDownloadSpeed(ctx context.Context) (float64, error) {
 	}
 
 	return float64(bytesRead*8) / elapsed.Seconds() / 1_000_000, nil
+}
+
+func closeBody(body io.Closer) {
+	if err := body.Close(); err != nil {
+		slog.Debug("closing speedtest response body", "error", err)
+	}
 }

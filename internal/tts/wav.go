@@ -3,6 +3,7 @@ package tts
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -61,7 +62,12 @@ func SaveWAVFile(pcmData []byte, sampleRate, bitDepth, channels int, directory s
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp file: %w", err)
 	}
-	defer tmpFile.Close()
+	defer func() {
+		// Closed explicitly below on success; this covers the early returns.
+		if err := tmpFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			slog.Debug("closing WAV temp file", "error", err)
+		}
+	}()
 
 	if _, err := tmpFile.Write(wavData); err != nil {
 		removeTemp(tmpFile.Name())

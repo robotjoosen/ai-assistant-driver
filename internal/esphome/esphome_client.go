@@ -404,7 +404,9 @@ func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID
 	case <-c.readDone:
 		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
 	case <-c.stopChan:
-		return nil, ErrClientClosed
+		// This connection was closed; ErrClientClosed is reserved for the whole Client, which
+		// stops reconnecting.
+		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
 	case <-time.After(10 * time.Second):
 		slog.Error("timeout waiting for response", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 		return nil, context.DeadlineExceeded

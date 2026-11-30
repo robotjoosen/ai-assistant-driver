@@ -376,7 +376,7 @@ Tool availability per channel:
   tools (`get_router_clients`, `get_router_network_status`) report the daemon host's own view: its
   ARP table, interfaces, traffic, Wi-Fi and DHCP leases, not the router's. Reverse lookups of
   neighbour names stop after 2 s each. The speedtest downloads up to 25 MB from
-  speed.cloudflare.com and stops after 10 s, timing from the first body byte.
+  speed.cloudflare.com and stops after 10 s, timing from the response headers.
 - When an MCP tool has the same name as a tool registered earlier, the first one wins and a warning
   is logged. Native tools are registered first.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample

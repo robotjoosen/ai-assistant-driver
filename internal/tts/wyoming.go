@@ -52,7 +52,12 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) (Audio
 	if err != nil {
 		return Audio{}, fmt.Errorf("failed to connect to Piper: %w", err)
 	}
-	defer client.Close()
+	defer func() {
+		// Also closed by the cancel callback, so an already-closed error is expected then.
+		if err := client.Close(); err != nil {
+			slog.Debug("closing Piper connection", "error", err)
+		}
+	}()
 
 	// Closing the connection unblocks a pending read, so a cancelled reply stops waiting for Piper.
 	stop := context.AfterFunc(ctx, func() {
