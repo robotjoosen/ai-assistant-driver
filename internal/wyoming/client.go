@@ -1,7 +1,9 @@
 package wyoming
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,7 +12,8 @@ import (
 )
 
 type Client struct {
-	conn net.Conn
+	conn   net.Conn
+	reader *bufio.Reader
 }
 
 func NewClient(host string, port int) (*Client, error) {
@@ -30,9 +33,20 @@ func NewClient(host string, port int) (*Client, error) {
 
 	slog.Debug("connected to Wyoming service")
 
-	return &Client{
-		conn: conn,
-	}, nil
+	return newClient(conn), nil
+}
+
+// Limits on what a server may announce, so a corrupt or hostile header cannot make the client
+// allocate without bound. Piper and Whisper send headers of a few hundred bytes and audio chunks
+// of a few kilobytes.
+const (
+	maxHeaderLine    = 64 * 1024
+	maxDataLength    = 1 << 20
+	maxPayloadLength = 16 << 20
+)
+
+func newClient(conn net.Conn) *Client {
+	return &Client{conn: conn, reader: bufio.NewReaderSize(conn, maxHeaderLine)}
 }
 
 func (c *Client) Close() error {
@@ -108,7 +122,10 @@ func (c *Client) WriteEvent(event *Event, payload []byte) error {
 func (c *Client) ReadEvent() (*Event, []byte, error) {
 	slog.Debug("waiting for event")
 
-	line, err := readLine(c.conn)
+	line, err := c.reader.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, nil, fmt.Errorf("header line longer than %d bytes", maxHeaderLine)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read json line: %w", err)
 	}
@@ -120,13 +137,22 @@ func (c *Client) ReadEvent() (*Event, []byte, error) {
 
 	slog.Debug("header received", "type", jsonEvt.Type, "data_len", jsonEvt.DataLength, "payload_len", jsonEvt.PayloadLength)
 
+	if jsonEvt.DataLength < 0 || jsonEvt.DataLength > maxDataLength {
+		return nil, nil, fmt.Errorf("%s event: data length %d outside 0 to %d bytes",
+			jsonEvt.Type, jsonEvt.DataLength, maxDataLength)
+	}
+	if jsonEvt.PayloadLength < 0 || jsonEvt.PayloadLength > maxPayloadLength {
+		return nil, nil, fmt.Errorf("%s event: payload length %d outside 0 to %d bytes",
+			jsonEvt.Type, jsonEvt.PayloadLength, maxPayloadLength)
+	}
+
 	event := &Event{
 		Type: EventType(jsonEvt.Type),
 	}
 
 	if jsonEvt.DataLength > 0 {
 		dataBytes := make([]byte, jsonEvt.DataLength)
-		if _, err := io.ReadFull(c.conn, dataBytes); err != nil {
+		if _, err := io.ReadFull(c.reader, dataBytes); err != nil {
 			return nil, nil, fmt.Errorf("failed to read event data: %w", err)
 		}
 		slog.Debug("read event data", "bytes", jsonEvt.DataLength, "data", string(dataBytes))
@@ -138,7 +164,7 @@ func (c *Client) ReadEvent() (*Event, []byte, error) {
 	var payload []byte
 	if jsonEvt.PayloadLength > 0 {
 		payload = make([]byte, jsonEvt.PayloadLength)
-		if _, err := io.ReadFull(c.conn, payload); err != nil {
+		if _, err := io.ReadFull(c.reader, payload); err != nil {
 			return nil, nil, fmt.Errorf("failed to read payload: %w", err)
 		}
 	}
@@ -153,20 +179,4 @@ func (c *Client) ReadEventWithTimeout(timeout time.Duration) (*Event, []byte, er
 	c.conn.SetReadDeadline(time.Now().Add(timeout))
 	slog.Debug("read deadline set, calling ReadEvent")
 	return c.ReadEvent()
-}
-
-func readLine(conn net.Conn) ([]byte, error) {
-	var line []byte
-	buf := make([]byte, 1)
-	for {
-		_, err := conn.Read(buf)
-		if err != nil {
-			return nil, err
-		}
-		if buf[0] == '\n' {
-			break
-		}
-		line = append(line, buf[0])
-	}
-	return line, nil
 }

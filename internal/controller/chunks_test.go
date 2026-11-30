@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -385,5 +386,44 @@ func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the timeout never fired")
+	}
+}
+
+// cancellingSynthesizer cancels the chunk context during its first synthesis, the way
+// endChunks does when the session ends while a chunk is being synthesized.
+type cancellingSynthesizer struct {
+	cancel func()
+	calls  atomic.Int32
+}
+
+func (s *cancellingSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
+	if s.calls.Add(1) == 1 {
+		s.cancel()
+	}
+
+	return testAudio, nil
+}
+
+func (s *cancellingSynthesizer) Close() error { return nil }
+
+func TestController_CancelledChunksStopSynthesizing(t *testing.T) {
+	// Without the check, the loop's select picks the buffered send or ctx.Done() at random, so one
+	// run would miss the bug half the time. Twenty runs miss it about once in a million.
+	for run := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		synthesizer := &cancellingSynthesizer{cancel: cancel}
+		c := New(Config{
+			ChunkedTTS:     true,
+			TTSSynthesizer: synthesizer,
+			WAVServer:      &syncWAVServer{},
+			StoragePath:    t.TempDir(),
+		}, nil, nil, nil, make(chan esphome.Command, 1), func() uint32 { return testMediaPlayerKey })
+
+		c.synthesizeChunks(ctx, c.chunkToken, []string{"one.", "two.", "three.", "four.", "five."})
+
+		if got := synthesizer.calls.Load(); got != 1 {
+			t.Fatalf("run %d: synthesized %d chunks after the cancel, want 1 (the one in flight)",
+				run, got)
+		}
 	}
 }

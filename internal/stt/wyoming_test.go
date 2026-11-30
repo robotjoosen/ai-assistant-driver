@@ -3,11 +3,13 @@ package stt
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"testing"
 	"time"
 
+	"github.com/robotjoosen/ai-assistant-driver/internal/config"
 	"github.com/robotjoosen/ai-assistant-driver/internal/vad"
 )
 
@@ -117,5 +119,72 @@ func TestSTTTranscriber_ReconnectAfterWriteErrorStartsANewStream(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("reconnected stream = %v, want %v", got, want)
 		}
+	}
+}
+
+// fakeSTT accepts one connection and sends the given events, each a type and its JSON data.
+func fakeSTT(t *testing.T, events [][2]string) (host string, port int) {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := listener.Close(); err != nil {
+			t.Logf("closing listener: %v", err)
+		}
+	})
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		for _, event := range events {
+			eventType, data := event[0], event[1]
+			header := fmt.Sprintf(`{"type":%q,"data_length":%d,"payload_length":0}`+"\n", eventType, len(data))
+			if _, err := conn.Write([]byte(header + data)); err != nil {
+				return
+			}
+		}
+
+		// Hold the connection open until the client closes it.
+		if _, err := conn.Read(make([]byte, 1)); err != nil {
+			return
+		}
+	}()
+
+	addr := listener.Addr().(*net.TCPAddr)
+
+	return addr.IP.String(), addr.Port
+}
+
+func TestSTTTranscriber_RecvSkipsEventsBeforeTheTranscript(t *testing.T) {
+	host, port := fakeSTT(t, [][2]string{
+		{"transcript-start", `{}`},
+		{"transcript-chunk", `{"text":"turn on"}`},
+		{"transcript", `{"text":"turn on the light"}`},
+	})
+
+	transcriber, err := NewTranscriber(config.ConversationalConfig{Host: host, Port: port}, config.VadConfig{})
+	if err != nil {
+		t.Fatalf("NewTranscriber() error = %v", err)
+	}
+	t.Cleanup(func() {
+		if err := transcriber.Close(); err != nil {
+			t.Logf("closing transcriber: %v", err)
+		}
+	})
+
+	transcript, err := transcriber.Recv()
+	if err != nil {
+		t.Fatalf("Recv() error = %v", err)
+	}
+
+	if transcript == nil || transcript.Text != "turn on the light" {
+		t.Errorf("Recv() = %+v, want the transcript event's text", transcript)
 	}
 }
