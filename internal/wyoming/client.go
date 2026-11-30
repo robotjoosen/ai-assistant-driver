@@ -27,8 +27,12 @@ func NewClient(host string, port int) (*Client, error) {
 	}
 
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
-		tcpConn.SetKeepAlive(true)
-		tcpConn.SetKeepAlivePeriod(30 * time.Second)
+		if err := tcpConn.SetKeepAlive(true); err != nil {
+			slog.Warn("enabling TCP keepalive", "error", err)
+		}
+		if err := tcpConn.SetKeepAlivePeriod(30 * time.Second); err != nil {
+			slog.Warn("setting TCP keepalive period", "error", err)
+		}
 	}
 
 	slog.Debug("connected to Wyoming service")
@@ -175,8 +179,9 @@ func (c *Client) ReadEvent() (*Event, []byte, error) {
 }
 
 func (c *Client) ReadEventWithTimeout(timeout time.Duration) (*Event, []byte, error) {
-	slog.Debug("setting read deadline", "timeout", timeout)
-	c.conn.SetReadDeadline(time.Now().Add(timeout))
-	slog.Debug("read deadline set, calling ReadEvent")
+	if err := c.conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return nil, nil, fmt.Errorf("failed to set read deadline: %w", err)
+	}
+
 	return c.ReadEvent()
 }

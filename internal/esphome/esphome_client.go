@@ -127,16 +127,16 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	apiConn, err := connection.GetConnection(conn, 10*time.Second, "")
 	if err != nil {
 		slog.Error("failed to create API connection", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("failed to create API connection: %w", err)
 	}
 
 	c.apiConn = apiConn
 
 	if err := apiConn.Handshake(); err != nil {
 		slog.Error("handshake failed", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("handshake failed: %w", err)
 	}
 
 	c.wg.Add(1)
@@ -308,7 +308,9 @@ func (c *ESPHomeClient) routeMessage(msg proto.Message) {
 	slog.Debug("received message", "type", proto.MessageName(msg), "typeID", msgTypeID)
 
 	if _, ok := msg.(*api.PingRequest); ok {
-		c.sendWithTypeID(msgPingResponse, &api.PingResponse{})
+		if err := c.sendWithTypeID(msgPingResponse, &api.PingResponse{}); err != nil {
+			slog.Warn("answering ping", "error", err)
+		}
 		return
 	}
 
@@ -534,4 +536,11 @@ func (c *ESPHomeClient) Close() error {
 	close(c.msgChan)
 
 	return nil
+}
+
+// closeConn closes a connection that failed to set up; the setup error is what gets returned.
+func closeConn(conn net.Conn) {
+	if err := conn.Close(); err != nil {
+		slog.Debug("closing failed connection", "error", err)
+	}
 }

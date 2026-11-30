@@ -182,17 +182,23 @@ func (c *Client) Connect(ctx context.Context) error {
 	}
 
 	if err := esphomeClient.Hello(); err != nil {
-		esphomeClient.Close()
+		if closeErr := esphomeClient.Close(); closeErr != nil {
+			slog.Debug("closing half-set-up ESPHome connection", "error", closeErr)
+		}
 		return err
 	}
 
 	if err := esphomeClient.ListEntities(); err != nil {
-		esphomeClient.Close()
+		if closeErr := esphomeClient.Close(); closeErr != nil {
+			slog.Debug("closing half-set-up ESPHome connection", "error", closeErr)
+		}
 		return err
 	}
 
 	if err := esphomeClient.SubscribeStates(); err != nil {
-		esphomeClient.Close()
+		if closeErr := esphomeClient.Close(); closeErr != nil {
+			slog.Debug("closing half-set-up ESPHome connection", "error", closeErr)
+		}
 		return err
 	}
 

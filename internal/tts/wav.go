@@ -64,14 +64,20 @@ func SaveWAVFile(pcmData []byte, sampleRate, bitDepth, channels int, directory s
 	defer tmpFile.Close()
 
 	if _, err := tmpFile.Write(wavData); err != nil {
-		os.Remove(tmpFile.Name())
+		removeTemp(tmpFile.Name())
 		return "", fmt.Errorf("failed to write WAV file: %w", err)
 	}
 
 	if err := tmpFile.Close(); err != nil {
-		os.Remove(tmpFile.Name())
+		removeTemp(tmpFile.Name())
 		return "", fmt.Errorf("failed to close temp file: %w", err)
 	}
 
 	return tmpFile.Name(), nil
+}
+
+func removeTemp(name string) {
+	if err := os.Remove(name); err != nil {
+		slog.Warn("removing unfinished WAV file", "path", name, "error", err)
+	}
 }
