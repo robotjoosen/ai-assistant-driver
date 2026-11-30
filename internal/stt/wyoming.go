@@ -16,6 +16,8 @@ const (
 	AudioSampleRate = 16000
 	AudioBitDepth   = 2
 	AudioChannels   = 1
+
+	recvTimeout = 60 * time.Second
 )
 
 type STTTranscriber struct {
@@ -163,18 +165,24 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 
 	slog.Debug("waiting for transcript from STT...")
 
-	event, _, err := t.client.ReadEventWithTimeout(60 * time.Second)
-	if err != nil {
-		t.mu.Lock()
-		t.drop()
-		t.mu.Unlock()
-		return nil, fmt.Errorf("failed to read event: %w", err)
-	}
+	// One deadline for the whole wait: a server may send other events (transcript-start,
+	// transcript-chunk) before the final transcript.
+	deadline := time.Now().Add(recvTimeout)
 
-	slog.Debug("received event from STT", "type", event.Type)
+	for {
+		event, _, err := t.client.ReadEventWithTimeout(time.Until(deadline))
+		if err != nil {
+			t.mu.Lock()
+			t.drop()
+			t.mu.Unlock()
+			return nil, fmt.Errorf("failed to read event: %w", err)
+		}
 
-	switch event.Type {
-	case wyoming.EventTranscript:
+		if event.Type != wyoming.EventTranscript {
+			slog.Debug("skipping event while waiting for transcript", "type", event.Type)
+			continue
+		}
+
 		transcriptData, err := event.GetTranscriptData()
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse transcript data: %w", err)
@@ -182,14 +190,8 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 
 		return &Transcript{
 			Text:    transcriptData.Text,
-			Start:   0,
-			End:     0,
 			IsFinal: transcriptData.Final,
 		}, nil
-
-	default:
-		slog.Debug("received unhandled event", "type", event.Type)
-		return nil, nil
 	}
 }
 
