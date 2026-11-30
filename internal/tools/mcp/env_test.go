@@ -70,6 +70,23 @@ func TestHelperServer(t *testing.T) {
 			}}, nil, nil
 		})
 
+	sdk.AddTool(server, &sdk.Tool{Name: "exit", Description: "notes the call in the file named by text, then exits"},
+		func(ctx context.Context, req *sdk.CallToolRequest, in echoIn) (*sdk.CallToolResult, any, error) {
+			file, err := os.OpenFile(in.Text, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				return nil, nil, err
+			}
+			if _, err := file.WriteString("called\n"); err != nil {
+				return nil, nil, err
+			}
+			if err := file.Close(); err != nil {
+				return nil, nil, err
+			}
+			os.Exit(1)
+
+			return nil, nil, nil
+		})
+
 	if err := server.Run(context.Background(), &sdk.StdioTransport{}); err != nil {
 		t.Fatalf("helper server: %v", err)
 	}
@@ -134,6 +151,10 @@ func TestTool_ReconnectsAfterStdioServerDies(t *testing.T) {
 	if err := syscall.Kill(oldPID, syscall.SIGKILL); err != nil {
 		t.Fatalf("killing helper server: %v", err)
 	}
+	// Wait until the client has seen the exit, so the calls below are refused before sending.
+	if err := tools["helper_pid"].(*tool).conn.current().Wait(); err != nil {
+		t.Logf("old session ended: %v", err)
+	}
 
 	// Two calls at once must share one new process.
 	results := make(chan string, 2)
@@ -163,5 +184,28 @@ func TestTool_ReconnectsAfterStdioServerDies(t *testing.T) {
 	// The old process must be gone, not left behind as a zombie.
 	if err := syscall.Kill(oldPID, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("old server process %d still exists (signal 0: %v), want its session closed", oldPID, err)
+	}
+}
+
+func TestTool_DoesNotRetryACallTheServerDiedDuring(t *testing.T) {
+	tools := connectHelper(t)
+	oldPID := helperPID(t, tools["helper_pid"])
+	callLog := t.TempDir() + "/calls"
+
+	_, err := tools["helper_exit"].Execute(context.Background(), map[string]any{"text": callLog})
+	if err == nil || !strings.Contains(err.Error(), "may or may not have run") {
+		t.Fatalf("Execute error = %v, want one saying the call may have run", err)
+	}
+
+	calls, err := os.ReadFile(callLog)
+	if err != nil {
+		t.Fatalf("reading call log: %v", err)
+	}
+	if got := strings.Count(string(calls), "called"); got != 1 {
+		t.Errorf("tool ran %d times, want 1 (no retry after the server died mid-call)", got)
+	}
+
+	if newPID := helperPID(t, tools["helper_pid"]); newPID == oldPID {
+		t.Errorf("next call reached old process %d, want a reconnected server", oldPID)
 	}
 }

@@ -33,12 +33,27 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 
 	session := t.conn.current()
 	result, err := session.CallTool(ctx, params)
-	if sessionGone(err) && ctx.Err() == nil {
+	switch {
+	case ctx.Err() != nil:
+	case closedBeforeCall(err):
+		// The call never reached the server, so retrying cannot run the tool twice.
 		slog.Warn("MCP server connection lost, reconnecting", "server", t.conn.config.Name)
 
 		if session, err = t.conn.reconnect(ctx, session); err == nil {
 			result, err = session.CallTool(ctx, params)
 		}
+	case errors.Is(err, io.EOF):
+		// The server stopped during the call and may have run the tool: reconnect for the next
+		// call, but do not retry this one.
+		slog.Warn("MCP server stopped during a call, reconnecting", "server", t.conn.config.Name)
+
+		if _, reconnectErr := t.conn.reconnect(ctx, session); reconnectErr != nil {
+			slog.Warn("MCP server reconnect failed", "server", t.conn.config.Name,
+				"error", redact(t.conn.config, reconnectErr))
+		}
+
+		return "", fmt.Errorf("calling MCP tool %s: the server stopped during the call, "+
+			"so it may or may not have run", t.name)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
@@ -64,12 +79,11 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 	return joined, nil
 }
 
-// sessionGone says err means the server is no longer there: a call in flight when a stdio server
-// exits fails with the read side's io.EOF, later calls with ErrConnectionClosed, and an HTTP
-// server that lost the session answers with ErrSessionMissing.
-func sessionGone(err error) bool {
-	return errors.Is(err, sdk.ErrConnectionClosed) || errors.Is(err, sdk.ErrSessionMissing) ||
-		errors.Is(err, io.EOF)
+// closedBeforeCall says the call was refused without reaching a server: the stdio connection was
+// already closed, or an HTTP server no longer knows the session. A call in flight when a stdio
+// server exits fails with io.EOF instead, and may have run.
+func closedBeforeCall(err error) bool {
+	return errors.Is(err, sdk.ErrConnectionClosed) || errors.Is(err, sdk.ErrSessionMissing)
 }
 
 func listTools(ctx context.Context, conn *connection) ([]llm.Tool, error) {
