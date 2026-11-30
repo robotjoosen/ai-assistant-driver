@@ -54,9 +54,21 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) (Audio
 	}
 	defer client.Close()
 
+	// Closing the connection unblocks a pending read, so a cancelled reply stops waiting for Piper.
+	stop := context.AfterFunc(ctx, func() {
+		if err := client.Close(); err != nil {
+			slog.Warn("failed to close Piper connection on cancel", "error", err)
+		}
+	})
+	defer stop()
+
 	slog.Debug("sending synthesize event to Piper", "text", text, "text_length", len(text))
 	event := wyoming.NewSynthesizeEvent(text)
 	if err := client.WriteEvent(event, nil); err != nil {
+		if ctx.Err() != nil {
+			return Audio{}, fmt.Errorf("synthesis cancelled: %w", ctx.Err())
+		}
+
 		return Audio{}, fmt.Errorf("failed to send synthesize event: %w", err)
 	}
 
@@ -70,6 +82,10 @@ func (s *WyomingSynthesizer) Synthesize(ctx context.Context, text string) (Audio
 	for {
 		evt, payload, err := client.ReadEventWithTimeout(120 * time.Second)
 		if err != nil {
+			if ctx.Err() != nil {
+				return Audio{}, fmt.Errorf("synthesis cancelled: %w", ctx.Err())
+			}
+
 			return Audio{}, fmt.Errorf("failed to read event from Piper: %w", err)
 		}
 

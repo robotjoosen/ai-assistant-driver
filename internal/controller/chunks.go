@@ -55,6 +55,11 @@ func (c *Controller) startChunks(texts []string) {
 
 func (c *Controller) synthesizeChunks(ctx context.Context, token uint64, texts []string) {
 	for i, text := range texts {
+		// The result send below races ctx.Done() on a buffered channel, so it cannot stop the loop.
+		if ctx.Err() != nil {
+			return
+		}
+
 		started := time.Now()
 
 		url, cleanup, duration, err := phases.SynthesizeToURL(
