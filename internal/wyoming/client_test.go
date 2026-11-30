@@ -3,7 +3,10 @@ package wyoming
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -18,6 +21,9 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 		{"data_only", NewTranscribeEvent("en"), nil},
 		{"payload_only", &Event{Type: EventAudioChunk}, []byte("pcm")},
 		{"newline_in_data", NewSynthesizeEvent("one\ntwo"), nil},
+		// Larger than the reader's buffer, so the payload is read across several fills.
+		{"payload_over_buffer_size", NewAudioChunkEvent(22050, 2, 1, 0),
+			bytes.Repeat([]byte{1, 2}, maxHeaderLine)},
 	}
 
 	for _, tt := range tests {
@@ -26,8 +32,8 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 			defer writerConn.Close()
 			defer readerConn.Close()
 
-			writer := &Client{conn: writerConn}
-			reader := &Client{conn: readerConn}
+			writer := newClient(writerConn)
+			reader := newClient(readerConn)
 
 			// A second event right behind the first proves the reader takes exactly the
 			// announced data and payload bytes and no more.
@@ -55,6 +61,47 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 
 			if err := <-written; err != nil {
 				t.Fatalf("WriteEvent() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestClient_RejectsOversizedInput(t *testing.T) {
+	tests := []struct {
+		name    string
+		wire    string
+		wantErr string
+	}{
+		{"header_line_without_end", strings.Repeat("x", maxHeaderLine+1), "header line"},
+		{"data_length", `{"type":"info","data_length":1073741824,"payload_length":0}` + "\n", "data length"},
+		{"payload_length", `{"type":"audio-chunk","data_length":0,"payload_length":1073741824}` + "\n", "payload length"},
+		{"negative_data_length", `{"type":"info","data_length":-1,"payload_length":0}` + "\n", "data length"},
+		{"negative_payload_length", `{"type":"audio-chunk","data_length":0,"payload_length":-1}` + "\n", "payload length"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			readerConn, peer := net.Pipe()
+			defer readerConn.Close()
+			reader := newClient(readerConn)
+
+			written := make(chan error, 1)
+			go func() {
+				_, err := peer.Write([]byte(tt.wire))
+				written <- err
+			}()
+
+			_, _, err := reader.ReadEventWithTimeout(5 * time.Second)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ReadEvent() error = %v, want one mentioning %q", err, tt.wantErr)
+			}
+
+			// The reader stops early, so the rest of an oversized write fails on the closed pipe.
+			if err := peer.Close(); err != nil {
+				t.Errorf("closing peer: %v", err)
+			}
+			if err := <-written; err != nil && !errors.Is(err, io.ErrClosedPipe) {
+				t.Errorf("fake server write: %v", err)
 			}
 		})
 	}
