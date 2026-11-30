@@ -2,6 +2,7 @@ package openwrt
 
 import (
 	"context"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,16 +34,31 @@ const ipAddrSample = `[
 func TestParseARP(t *testing.T) {
 	const header = "IP address       HW type     Flags       HW address            Mask     Device\n"
 
+	// The fake resolver knows one name, so the test never queries real DNS.
+	lookup := func(_ context.Context, ip string) ([]string, error) {
+		if ip == "192.0.2.9" {
+			return []string{"speaker.lan."}, nil
+		}
+
+		return nil, &net.DNSError{Err: "no such host", Name: ip, IsNotFound: true}
+	}
+
 	tests := []struct {
 		name  string
 		table string
 		want  []Device
 	}{
 		{
-			// 192.0.2.0/24 is reserved for documentation, so it has no PTR record.
 			name:  "address_without_ptr_record",
 			table: header + "192.0.2.7        0x1         0x2         d8:3a:dd:00:00:07     *        eth0\n",
 			want:  []Device{{IP: "192.0.2.7", MAC: "d8:3a:dd:00:00:07", Interface: "eth0"}},
+		},
+		{
+			name:  "hostname_without_trailing_dot",
+			table: header + "192.0.2.9        0x1         0x2         d8:3a:dd:00:00:09     *        wlan0\n",
+			want: []Device{
+				{IP: "192.0.2.9", MAC: "d8:3a:dd:00:00:09", Hostname: "speaker.lan", Interface: "wlan0"},
+			},
 		},
 		{
 			name:  "incomplete_entry_is_skipped",
@@ -55,7 +71,7 @@ func TestParseARP(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseARP(context.Background(), strings.NewReader(tt.table))
+			got, err := parseARP(context.Background(), strings.NewReader(tt.table), lookup)
 			if err != nil {
 				t.Fatalf("parseARP() error = %v", err)
 			}

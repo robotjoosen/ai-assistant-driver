@@ -11,7 +11,21 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// hostnameLookupTimeout bounds each reverse lookup, so an unreachable resolver cannot stall the tool.
+const hostnameLookupTimeout = 2 * time.Second
+
+// lookupAddrFunc returns the names for an IP address, like net.Resolver.LookupAddr.
+type lookupAddrFunc func(ctx context.Context, ip string) ([]string, error)
+
+func lookupHostname(ctx context.Context, ip string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostnameLookupTimeout)
+	defer cancel()
+
+	return net.DefaultResolver.LookupAddr(ctx, ip)
+}
 
 type Device struct {
 	IP        string `json:"ip"`
@@ -79,12 +93,12 @@ func connectedClients(ctx context.Context) ([]Device, error) {
 	}
 	defer arpFile.Close()
 
-	return parseARP(ctx, arpFile)
+	return parseARP(ctx, arpFile, lookupHostname)
 }
 
 // parseARP reads /proc/net/arp, whose first line is a header, and looks up each address's
 // hostname. An address without a PTR record gets no hostname.
-func parseARP(ctx context.Context, r io.Reader) ([]Device, error) {
+func parseARP(ctx context.Context, r io.Reader, lookup lookupAddrFunc) ([]Device, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read ARP table: %w", err)
@@ -107,7 +121,7 @@ func parseARP(ctx context.Context, r io.Reader) ([]Device, error) {
 			continue
 		}
 
-		names, err := net.DefaultResolver.LookupAddr(ctx, device.IP)
+		names, err := lookup(ctx, device.IP)
 		if err != nil {
 			slog.Debug("no hostname for neighbour", "ip", device.IP, "error", err)
 		} else if len(names) > 0 {
