@@ -2,11 +2,17 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
 func TestBuildEnv(t *testing.T) {
@@ -57,13 +63,21 @@ func TestHelperServer(t *testing.T) {
 			}}, nil, nil
 		})
 
+	sdk.AddTool(server, &sdk.Tool{Name: "pid", Description: "reports the server's process id"},
+		func(ctx context.Context, req *sdk.CallToolRequest, in echoIn) (*sdk.CallToolResult, any, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{
+				&sdk.TextContent{Text: strconv.Itoa(os.Getpid())},
+			}}, nil, nil
+		})
+
 	if err := server.Run(context.Background(), &sdk.StdioTransport{}); err != nil {
 		t.Fatalf("helper server: %v", err)
 	}
 }
 
-func TestConnect_StdioChildDoesNotInheritSecrets(t *testing.T) {
-	t.Setenv("MCP_SERVERS", "leaky-secret")
+// connectHelper starts the helper as a stdio server and returns its tools by name.
+func connectHelper(t *testing.T) map[string]llm.Tool {
+	t.Helper()
 
 	servers, closeAll := Connect(context.Background(), []ServerConfig{{
 		Name:    "helper",
@@ -71,17 +85,83 @@ func TestConnect_StdioChildDoesNotInheritSecrets(t *testing.T) {
 		Args:    []string{"-test.run=^TestHelperServer$"},
 		Env:     map[string]string{helperEnvVar: "1"},
 	}})
-	defer closeAll()
+	t.Cleanup(closeAll)
 
-	if len(servers) != 1 || len(servers[0].Tools) != 1 {
+	if len(servers) != 1 {
 		t.Fatalf("helper server did not connect: %+v", servers)
 	}
 
-	out, err := servers[0].Tools[0].Execute(context.Background(), map[string]any{"text": ""})
+	tools := make(map[string]llm.Tool, len(servers[0].Tools))
+	for _, tool := range servers[0].Tools {
+		tools[tool.Name()] = tool
+	}
+
+	return tools
+}
+
+func TestConnect_StdioChildDoesNotInheritSecrets(t *testing.T) {
+	t.Setenv("MCP_SERVERS", "leaky-secret")
+
+	out, err := connectHelper(t)["helper_env"].Execute(context.Background(), map[string]any{"text": ""})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if strings.Contains(out, "leaky-secret") {
 		t.Errorf("child inherited MCP_SERVERS: %q", out)
+	}
+}
+
+func helperPID(t *testing.T, tool llm.Tool) int {
+	t.Helper()
+
+	out, err := tool.Execute(context.Background(), map[string]any{"text": ""})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	pid, err := strconv.Atoi(out)
+	if err != nil {
+		t.Fatalf("pid tool returned %q: %v", out, err)
+	}
+
+	return pid
+}
+
+func TestTool_ReconnectsAfterStdioServerDies(t *testing.T) {
+	tools := connectHelper(t)
+	oldPID := helperPID(t, tools["helper_pid"])
+
+	if err := syscall.Kill(oldPID, syscall.SIGKILL); err != nil {
+		t.Fatalf("killing helper server: %v", err)
+	}
+
+	// Two calls at once must share one new process.
+	results := make(chan string, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			out, err := tools["helper_pid"].Execute(context.Background(), map[string]any{"text": ""})
+			if err != nil {
+				t.Errorf("Execute after the crash: %v", err)
+			}
+			results <- out
+		}()
+	}
+	wg.Wait()
+
+	first, second := <-results, <-results
+	if t.Failed() {
+		return
+	}
+	if first == strconv.Itoa(oldPID) || first != second {
+		t.Errorf("pids after the crash = %s and %s, want one new process (old was %d)", first, second, oldPID)
+	}
+
+	// The old process must be gone, not left behind as a zombie.
+	if err := syscall.Kill(oldPID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Errorf("old server process %d still exists (signal 0: %v), want its session closed", oldPID, err)
 	}
 }

@@ -108,7 +108,7 @@ func testTools(t *testing.T) map[string]llm.Tool {
 		}
 	})
 
-	tools, err := listTools(ctx, ServerConfig{Name: "srv"}, session)
+	tools, err := listTools(ctx, &connection{config: ServerConfig{Name: "srv"}, session: session})
 	if err != nil {
 		t.Fatalf("listing tools: %v", err)
 	}
