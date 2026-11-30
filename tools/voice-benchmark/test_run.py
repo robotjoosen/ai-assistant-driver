@@ -1,5 +1,7 @@
 import datetime as dt
 import re
+import sys
+import types
 import unittest
 from unittest import mock
 
@@ -84,6 +86,63 @@ class DeviceAddressTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             run.device_address(None, {"ESP_HOME_NAME": "voice"})
         self.assertIn("ESP_HOME_ADDRESS", str(raised.exception))
+
+
+class MediaPlayerInfo:
+    key = 7
+
+
+class MediaPlayerEntityState:
+    def __init__(self, volume):
+        self.volume = volume
+
+
+class FakeClient:
+    """Stands in for aioesphomeapi.APIClient; `state` is what the device reports, or None."""
+
+    def __init__(self, state):
+        self.state, self.commands, self.disconnected = state, [], False
+
+    async def connect(self, login):
+        pass
+
+    async def list_entities_services(self):
+        return [MediaPlayerInfo()], []
+
+    def subscribe_states(self, callback):
+        if self.state is not None:
+            callback(self.state)
+
+    def media_player_command(self, key, volume):
+        self.commands.append(volume)
+
+    async def disconnect(self):
+        self.disconnected = True
+
+
+class DeviceVolumeTest(unittest.TestCase):
+    def set_volume(self, client, level, **kwargs):
+        api = types.SimpleNamespace(APIClient=lambda host, port, password: client)
+        with mock.patch.dict(sys.modules, {"aioesphomeapi": api}), \
+                mock.patch("asyncio.sleep", mock.AsyncMock()):
+            return run.set_device_volume("10.0.0.7:6053", level, **kwargs)
+
+    def test_returns_the_previous_volume_and_sets_the_new_one(self):
+        client = FakeClient(MediaPlayerEntityState(0.4))
+        self.assertEqual(self.set_volume(client, 0.7), 0.4)
+        self.assertEqual(client.commands, [0.7])
+
+    def test_refuses_to_change_the_volume_when_the_previous_one_is_unknown(self):
+        client = FakeClient(None)
+        with self.assertRaises(RuntimeError):
+            self.set_volume(client, 0.7)
+        self.assertEqual(client.commands, [])
+        self.assertTrue(client.disconnected)
+
+    def test_restoring_sets_the_volume_even_when_no_state_arrives(self):
+        client = FakeClient(None)
+        self.set_volume(client, 0.4, restoring=True)
+        self.assertEqual(client.commands, [0.4])
 
 
 class AudioTest(unittest.TestCase):

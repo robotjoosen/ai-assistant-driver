@@ -223,8 +223,12 @@ def set_mac_volume(level: int) -> None:
     subprocess.run(["osascript", "-e", f"set volume output volume {level}"], check=True)
 
 
-def set_device_volume(address: str, level: float) -> float | None:
-    """Set the speaker volume over the ESPHome API; returns the previous level."""
+def set_device_volume(address: str, level: float, restoring: bool = False) -> float | None:
+    """Set the speaker volume over the ESPHome API; returns the previous level.
+
+    Unless `restoring`, raises RuntimeError without changing anything when the device does not
+    report its current volume, because that volume could not be put back after the run.
+    """
     import asyncio
 
     import aioesphomeapi
@@ -233,16 +237,23 @@ def set_device_volume(address: str, level: float) -> float | None:
         host, _, port = address.partition(":")
         client = aioesphomeapi.APIClient(host, int(port or 6053), None)
         await client.connect(login=True)
-        entities, _ = await client.list_entities_services()
-        key = next(e.key for e in entities if type(e).__name__ == "MediaPlayerInfo")
-        states: list = []
-        client.subscribe_states(lambda s: states.append(s) if type(s).__name__ == "MediaPlayerEntityState" else None)
-        await asyncio.sleep(2)
-        previous = states[-1].volume if states else None
-        client.media_player_command(key, volume=level)
-        await asyncio.sleep(1.5)
-        await client.disconnect()
-        return previous
+        try:
+            entities, _ = await client.list_entities_services()
+            key = next(e.key for e in entities if type(e).__name__ == "MediaPlayerInfo")
+            states: list = []
+            client.subscribe_states(lambda s: states.append(s) if type(s).__name__ == "MediaPlayerEntityState" else None)
+            await asyncio.sleep(2)
+            if not states and not restoring:
+                raise RuntimeError(
+                    f"the device at {address} sent no media player state within 2 s, so its volume "
+                    "could not be restored afterwards; volume left unchanged"
+                )
+            previous = states[-1].volume if states else None
+            client.media_player_command(key, volume=level)
+            await asyncio.sleep(1.5)
+            return previous
+        finally:
+            await client.disconnect()
 
     return asyncio.run(go())
 
@@ -542,7 +553,7 @@ def main() -> None:
     finally:
         set_mac_volume(original_mac)
         if original_device is not None:
-            set_device_volume(address, original_device)
+            set_device_volume(address, original_device, restoring=True)
 
     entries = journal(args.host, run["start_text"])
     turns = [summarize_turn(t) for t in split_turns(entries)]
