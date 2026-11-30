@@ -1,5 +1,7 @@
 import datetime as dt
+import re
 import unittest
+from unittest import mock
 
 import run
 
@@ -58,6 +60,30 @@ class TurnTest(unittest.TestCase):
 
     def test_match_turns_marks_an_unheard_question(self):
         self.assertEqual(run.match_turns([{"text": "Spell the word banana."}], [{"no_transcript": True}]), [None])
+
+
+class DeviceAddressTest(unittest.TestCase):
+    def fake_ssh(self, config):
+        def ssh(host, command, check=True):
+            grep = re.search(r"grep -E '(.*?)'", command)
+            if grep and "config.env" in command:
+                return "".join(line + "\n" for line in config if re.match(grep[1], line))
+            return ""
+        return ssh
+
+    def test_the_configured_device_address_is_used(self):
+        config = ["LLM_MODEL=small", "ESP_HOME_ADDRESS=10.0.0.7:6053"]
+        with mock.patch.object(run, "ssh", self.fake_ssh(config)):
+            settings = run.collect_settings("host")
+        self.assertEqual(run.device_address(None, settings), "10.0.0.7:6053")
+
+    def test_the_flag_wins_over_the_configured_address(self):
+        self.assertEqual(run.device_address("10.0.0.9:6053", {"ESP_HOME_ADDRESS": "10.0.0.7:6053"}), "10.0.0.9:6053")
+
+    def test_no_address_fails_instead_of_guessing_one(self):
+        with self.assertRaises(SystemExit) as raised:
+            run.device_address(None, {"ESP_HOME_NAME": "voice"})
+        self.assertIn("ESP_HOME_ADDRESS", str(raised.exception))
 
 
 class AudioTest(unittest.TestCase):

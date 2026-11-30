@@ -29,7 +29,7 @@ MOONSHINE_PYTHON = "~/wyoming/wyoming-moonshine/.venv/bin/python3"
 HISTORY_PATH = "~/.local/share/ai-assistant-driver/history/conversation_history.json"
 SETTING_KEYS = (
     "LLM_MODEL", "LLM_URL", "LLM_THINK", "LLM_KEEP_ALIVE", "TTS_CHUNKED", "VAD_MIN_SILENCE_MS",
-    "STT_PORT", "ESP_HOME_NAME",
+    "STT_PORT", "ESP_HOME_NAME", "ESP_HOME_ADDRESS",
 )
 
 LOG_LINE = re.compile(r'^time=(\S+) level=(\S+) msg=("(?:[^"\\]|\\.)*"|\S+)(.*)$')
@@ -245,6 +245,17 @@ def set_device_volume(address: str, level: float) -> float | None:
         return previous
 
     return asyncio.run(go())
+
+
+def device_address(flag: str | None, settings: dict) -> str:
+    """The device's host:port for --device-volume: the --device flag, else ESP_HOME_ADDRESS."""
+    address = flag or settings.get("ESP_HOME_ADDRESS")
+    if not address:
+        raise SystemExit(
+            "--device-volume needs the device's address: set ESP_HOME_ADDRESS in the daemon's "
+            "config.env or pass --device host:port"
+        )
+    return address
 
 
 def collect_settings(host: str) -> dict:
@@ -520,10 +531,9 @@ def main() -> None:
     settings = collect_settings(args.host)
     original_mac = mac_volume()
     original_device = None
-    device_address = args.device or settings.get("ESP_HOME_ADDRESS")
+    address = device_address(args.device, settings) if args.device_volume is not None else None
     try:
         if args.device_volume is not None:
-            address = device_address or "192.168.2.49:6053"
             original_device = set_device_volume(address, args.device_volume)
         set_mac_volume(args.mac_volume)
 
@@ -532,7 +542,7 @@ def main() -> None:
     finally:
         set_mac_volume(original_mac)
         if original_device is not None:
-            set_device_volume(device_address or "192.168.2.49:6053", original_device)
+            set_device_volume(address, original_device)
 
     entries = journal(args.host, run["start_text"])
     turns = [summarize_turn(t) for t in split_turns(entries)]
