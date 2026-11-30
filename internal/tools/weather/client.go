@@ -97,18 +97,22 @@ func (c *Client) GetWeather(ctx context.Context) (*WeatherData, error) {
 // Only a successful detection is kept, so a failure at boot is retried on the next call.
 func (c *Client) location(ctx context.Context) (float64, float64, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	lat, lon := c.latitude, c.longitude
+	c.mu.Unlock()
 
-	if c.latitude != 0 || c.longitude != 0 {
-		return c.latitude, c.longitude, nil
+	if lat != 0 || lon != 0 {
+		return lat, lon, nil
 	}
 
+	// Detected without the lock so a parallel call is not held past its own context.
 	lat, lon, err := c.detectLocation(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to detect location; set WEATHER_LATITUDE and WEATHER_LONGITUDE: %w", err)
 	}
 
+	c.mu.Lock()
 	c.latitude, c.longitude = lat, lon
+	c.mu.Unlock()
 
 	return lat, lon, nil
 }
