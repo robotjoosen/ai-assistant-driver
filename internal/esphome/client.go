@@ -41,7 +41,8 @@ const discoveredMaxDelay = 30 * time.Second
 type VoiceAssistantPhase int
 
 const (
-	VoiceAssistantPhaseListening VoiceAssistantPhase = iota
+	// Starts at 1 so a zero-value event is never mistaken for a start request.
+	VoiceAssistantPhaseListening VoiceAssistantPhase = iota + 1
 	// VoiceAssistantPhaseStopped is the device asking to stop the run.
 	VoiceAssistantPhaseStopped
 )
@@ -253,7 +254,7 @@ func (c *Client) StartReconnectionHandler(ctx context.Context) {
 			}
 
 			slog.Warn("connection lost, attempting to reconnect")
-			if err := c.reconnect(ctx); err != nil {
+			if err := c.ConnectAndSubscribe(ctx); err != nil {
 				slog.Error("reconnection failed", "error", err)
 				return
 			}
@@ -261,9 +262,9 @@ func (c *Client) StartReconnectionHandler(ctx context.Context) {
 	}()
 }
 
-// reconnect replaces the lost connection with a subscribed one. A connection that drops before
-// the subscribe goes through is replaced again, until ctx ends.
-func (c *Client) reconnect(ctx context.Context) error {
+// ConnectAndSubscribe replaces any current connection with a subscribed one. A connection that
+// drops before the subscribe goes through is replaced again, until ctx ends.
+func (c *Client) ConnectAndSubscribe(ctx context.Context) error {
 	for {
 		c.dropConnection()
 
@@ -271,13 +272,12 @@ func (c *Client) reconnect(ctx context.Context) error {
 			return err
 		}
 
-		slog.Info("successfully reconnected, re-subscribing to voice assistant")
 		err := c.SubscribeVoiceAssistant(ctx)
 		if err == nil {
 			return nil
 		}
 
-		slog.Error("failed to re-subscribe to voice assistant, reconnecting", "error", err)
+		slog.Error("failed to subscribe to voice assistant, reconnecting", "error", err)
 	}
 }
 
@@ -365,15 +365,17 @@ func (c *Client) handleVoiceAssistantAudio(audio *api.VoiceAssistantAudio) {
 func (c *Client) handleBinarySensorState(state *api.BinarySensorStateResponse) {
 	slog.Debug("binary sensor state", "key", state.Key, "state", state.State, "missing", state.MissingState)
 
+	// Locked because the handler of a dropped connection can still be draining its messages.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	lastState, hadLastState := c.buttonLastState[state.Key]
+	c.buttonLastState[state.Key] = state.State
 	if hadLastState && lastState && !state.State {
 		entityName := c.binarySensorEntities[state.Key]
 		slog.Info("button released", "key", state.Key, "name", entityName)
 
-		c.mu.Lock()
 		mediaPlayerKey := c.mediaPlayerKey
-		c.mu.Unlock()
-
 		if mediaPlayerKey == 0 {
 			slog.Warn("media player key not known, cannot send volume command")
 			return
@@ -390,13 +392,13 @@ func (c *Client) handleBinarySensorState(state *api.BinarySensorStateResponse) {
 			slog.Warn("command channel full, dropping command")
 		}
 	}
-
-	c.buttonLastState[state.Key] = state.State
 }
 
 func (c *Client) handleListEntitiesBinarySensor(resp *api.ListEntitiesBinarySensorResponse) {
 	slog.Debug("listed binary sensor entity", "key", resp.Key, "name", resp.Name)
+	c.mu.Lock()
 	c.binarySensorEntities[resp.Key] = resp.Name
+	c.mu.Unlock()
 }
 
 func (c *Client) handleListEntitiesMediaPlayer(resp *api.ListEntitiesMediaPlayerResponse) {
@@ -837,12 +839,13 @@ func (c *Client) Close() error {
 	close(c.stopChannel)
 
 	if c.esphomeClient != nil {
-		c.esphomeClient.Close()
+		if err := c.esphomeClient.Close(); err != nil {
+			slog.Warn("closing ESPHome connection", "error", err)
+		}
 	}
 
-	close(c.eventChannel)
-	close(c.audioChannel)
-
+	// The event and audio channels stay open: a handler draining a dropped connection may still
+	// send on them, and readers stop on their own context.
 	c.connected = false
 	slog.Info("disconnected from ESPHome device")
 	return nil

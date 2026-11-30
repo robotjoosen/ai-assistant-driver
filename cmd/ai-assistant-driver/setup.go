@@ -44,13 +44,8 @@ func connectToESPHome(shutdownCtx context.Context, address, name string) (*espho
 		client.StartDiscovery(shutdownCtx, name)
 	}
 
-	if err := client.ConnectWithRetry(shutdownCtx); err != nil {
+	if err := client.ConnectAndSubscribe(shutdownCtx); err != nil {
 		return nil, fmt.Errorf("failed to connect to ESPHome device: %w", err)
-	}
-
-	if err := client.SubscribeVoiceAssistant(shutdownCtx); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("failed to subscribe to voice assistant: %w", err)
 	}
 
 	client.StartReconnectionHandler(shutdownCtx)
