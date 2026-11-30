@@ -428,7 +428,14 @@ func (c *ESPHomeClient) sendWithTypeID(msgTypeID uint64, msg proto.Message) erro
 		return fmt.Errorf("failed to set write deadline: %w", err)
 	}
 	if _, err := c.conn.Write(frame); err != nil {
-		slog.Error("send failed", "type", proto.MessageName(msg), "error", err)
+		slog.Error("send failed, dropping the connection", "type", proto.MessageName(msg), "error", err)
+
+		// A partial frame may be on the wire, and a dead peer would otherwise keep readLoop blocked
+		// through minutes of TCP retransmission; closing makes it fail and the reconnect run.
+		if closeErr := c.conn.Close(); closeErr != nil {
+			slog.Warn("failed to close connection after send error", "error", closeErr)
+		}
+
 		return fmt.Errorf("failed to send %s: %w", proto.MessageName(msg), err)
 	}
 
