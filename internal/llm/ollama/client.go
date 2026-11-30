@@ -241,6 +241,9 @@ func convertTools(tools []llm.Tool) api.Tools {
 	return ollamaTools
 }
 
+// toolParameters is limited by Ollama v0.17.7's ToolProperty, which has no required, $ref,
+// additionalProperties, minimum or maximum: nested required lists and $defs refs are lost, and a
+// property written as `true` (any value) fails to decode and drops the whole tool.
 func toolParameters(schema map[string]any) (api.ToolFunctionParameters, error) {
 	var params api.ToolFunctionParameters
 
