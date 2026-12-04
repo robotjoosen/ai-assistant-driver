@@ -59,6 +59,9 @@ const maxFrameLength = 1 << 20
 var (
 	errInvalidPreamble = errors.New("invalid frame preamble, want 0x00 (plaintext)")
 	errFrameTooLarge   = errors.New("frame length over limit")
+
+	ErrConnectionLost = errors.New("connection to ESPHome device lost")
+	ErrClientClosed   = errors.New("ESPHome client closed")
 )
 
 type pendingRequest struct {
@@ -75,6 +78,7 @@ type ESPHomeClient struct {
 	msgChan      chan proto.Message
 	stopChan     chan struct{}
 	disconnected chan struct{}
+	readDone     chan struct{}
 	conn         net.Conn
 	apiConn      connection.ApiConnection
 
@@ -90,6 +94,7 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 		msgChan:      make(chan proto.Message, 256),
 		stopChan:     make(chan struct{}),
 		disconnected: make(chan struct{}, 1),
+		readDone:     make(chan struct{}),
 		pendingReqs:  make(map[uint64]*pendingRequest),
 	}
 }
@@ -122,16 +127,16 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	apiConn, err := connection.GetConnection(conn, 10*time.Second, "")
 	if err != nil {
 		slog.Error("failed to create API connection", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("failed to create API connection: %w", err)
 	}
 
 	c.apiConn = apiConn
 
 	if err := apiConn.Handshake(); err != nil {
 		slog.Error("handshake failed", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("handshake failed: %w", err)
 	}
 
 	c.wg.Add(1)
@@ -142,6 +147,7 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 
 func (c *ESPHomeClient) readLoop(reader *bufio.Reader) {
 	defer c.wg.Done()
+	defer close(c.readDone)
 
 	for {
 		select {
@@ -302,7 +308,9 @@ func (c *ESPHomeClient) routeMessage(msg proto.Message) {
 	slog.Debug("received message", "type", proto.MessageName(msg), "typeID", msgTypeID)
 
 	if _, ok := msg.(*api.PingRequest); ok {
-		c.sendWithTypeID(msgPingResponse, &api.PingResponse{})
+		if err := c.sendWithTypeID(msgPingResponse, &api.PingResponse{}); err != nil {
+			slog.Warn("answering ping", "error", err)
+		}
 		return
 	}
 
@@ -379,24 +387,27 @@ func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID
 	}
 	c.pendingMu.Unlock()
 
-	if err := c.apiConn.Write(msg); err != nil {
+	defer func() {
 		c.pendingMu.Lock()
 		delete(c.pendingReqs, responseTypeID)
 		c.pendingMu.Unlock()
+	}()
+
+	if err := c.apiConn.Write(msg); err != nil {
 		slog.Error("write failed", "type", proto.MessageName(msg), "error", err)
 		return nil, err
 	}
 
 	select {
 	case resp := <-responseChan:
-		c.pendingMu.Lock()
-		delete(c.pendingReqs, responseTypeID)
-		c.pendingMu.Unlock()
 		return resp, nil
+	case <-c.readDone:
+		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
+	case <-c.stopChan:
+		// This connection was closed; ErrClientClosed is reserved for the whole Client, which
+		// stops reconnecting.
+		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
 	case <-time.After(10 * time.Second):
-		c.pendingMu.Lock()
-		delete(c.pendingReqs, responseTypeID)
-		c.pendingMu.Unlock()
 		slog.Error("timeout waiting for response", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 		return nil, context.DeadlineExceeded
 	}
@@ -428,7 +439,14 @@ func (c *ESPHomeClient) sendWithTypeID(msgTypeID uint64, msg proto.Message) erro
 		return fmt.Errorf("failed to set write deadline: %w", err)
 	}
 	if _, err := c.conn.Write(frame); err != nil {
-		slog.Error("send failed", "type", proto.MessageName(msg), "error", err)
+		slog.Error("send failed, dropping the connection", "type", proto.MessageName(msg), "error", err)
+
+		// A partial frame may be on the wire, and a dead peer would otherwise keep readLoop blocked
+		// through minutes of TCP retransmission; closing makes it fail and the reconnect run.
+		if closeErr := c.conn.Close(); closeErr != nil {
+			slog.Warn("failed to close connection after send error", "error", closeErr)
+		}
+
 		return fmt.Errorf("failed to send %s: %w", proto.MessageName(msg), err)
 	}
 
@@ -504,13 +522,8 @@ func (c *ESPHomeClient) Close() error {
 
 	c.closed = true
 
-	c.pendingMu.Lock()
-	for _, req := range c.pendingReqs {
-		close(req.responseChan)
-	}
-	c.pendingReqs = make(map[uint64]*pendingRequest)
-	c.pendingMu.Unlock()
-
+	// Waiters in sendAndWaitForResponse watch stopChan; closing their response channels here
+	// could race a send from readLoop.
 	close(c.stopChan)
 
 	// conn stays set: senders read it without the lock, and a closed conn fails their writes.
@@ -525,4 +538,11 @@ func (c *ESPHomeClient) Close() error {
 	close(c.msgChan)
 
 	return nil
+}
+
+// closeConn closes a connection that failed to set up; the setup error is what gets returned.
+func closeConn(conn net.Conn) {
+	if err := conn.Close(); err != nil {
+		slog.Debug("closing failed connection", "error", err)
+	}
 }

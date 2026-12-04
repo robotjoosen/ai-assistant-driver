@@ -94,6 +94,11 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 					frame = *command
 				}
 				if err := encoder.Encode(frame); err != nil {
+					// The daemon is gone; let printFrames show its last frame (such as a
+					// "message too long" error) before the connection is closed.
+					serverErr := <-serverDone
+					serverDone <- serverErr
+
 					return fmt.Errorf("sending %s: %w", frame.Kind, err)
 				}
 			}

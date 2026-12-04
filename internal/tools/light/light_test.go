@@ -63,6 +63,11 @@ func TestTool_Execute(t *testing.T) {
 		{name: "brightness_below", args: map[string]any{"brightness": float64(-1)}, wantErr: true},
 		{name: "brightness_not_a_number", args: map[string]any{"brightness": "bright"}, wantErr: true},
 		{name: "on_not_a_bool", args: map[string]any{"on": "yes"}, wantErr: true},
+		{name: "null_color_with_on", args: map[string]any{"color": nil, "on": true}, wantResult: "Idle light turned on.", wantOn: true},
+		{name: "null_brightness_with_on", args: map[string]any{"brightness": nil, "on": true}, wantResult: "Idle light turned on.", wantOn: true},
+		{name: "null_on_with_colour", args: map[string]any{"on": nil, "color": "#0000FF"}, wantResult: "Idle light set.", wantOn: true, wantColor: &controller.RGB{B: 255}},
+		{name: "null_phase_is_idle", args: map[string]any{"phase": nil, "on": false}, wantResult: "Idle light turned off."},
+		{name: "all_null", args: map[string]any{"on": nil, "color": nil, "brightness": nil}, wantErr: true},
 	}
 
 	for _, tt := range tests {

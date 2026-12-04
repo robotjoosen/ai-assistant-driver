@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -26,24 +27,24 @@ type Server struct {
 // Connect connects to every configured server and wraps its tools, skipping servers that
 // fail. closeAll ends all sessions and is always non-nil.
 func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeAll func()) {
-	var sessions []openSession
+	var connections []*connection
 
 	closeAll = func() {
-		for _, open := range sessions {
-			closeSession(open.config, open.session)
+		for _, conn := range connections {
+			conn.close()
 		}
 	}
 
 	client := sdk.NewClient(&sdk.Implementation{Name: "ai-assistant-driver"}, nil)
 
 	for _, cfg := range cfgs {
-		session, tools, err := connectOne(ctx, client, cfg)
+		conn, tools, err := connectOne(ctx, client, cfg)
 		if err != nil {
 			slog.Warn("skipping MCP server", "server", cfg.Name, "transport", transportName(cfg), "error", redact(cfg, err))
 			continue
 		}
 
-		sessions = append(sessions, openSession{config: cfg, session: session})
+		connections = append(connections, conn)
 		servers = append(servers, Server{Config: cfg, Tools: tools})
 		slog.Info("MCP server connected", "server", cfg.Name, "tool_count", len(tools), "voice", cfg.Voice)
 	}
@@ -51,9 +52,49 @@ func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeA
 	return servers, closeAll
 }
 
-type openSession struct {
-	config  ServerConfig
+// connection is one server's session, shared by all of its tools. When the server goes away
+// the next call replaces the session, so a crashed stdio server is started again.
+type connection struct {
+	config ServerConfig
+	dial   func(ctx context.Context) (*sdk.ClientSession, error)
+
+	mu      sync.Mutex
 	session *sdk.ClientSession
+}
+
+func (c *connection) current() *sdk.ClientSession {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.session
+}
+
+// reconnect closes stale and dials a new session. Closing ends an HTTP session and stops a stdio
+// server that is still running; the SDK has already reaped one that exited. When
+// another tool of the same server already replaced stale, it returns that session instead.
+func (c *connection) reconnect(ctx context.Context, stale *sdk.ClientSession) (*sdk.ClientSession, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.session != stale {
+		return c.session, nil
+	}
+
+	closeSession(c.config, stale)
+
+	session, err := c.dial(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reconnecting: %w", err)
+	}
+
+	c.session = session
+	slog.Info("MCP server reconnected", "server", c.config.Name)
+
+	return session, nil
+}
+
+func (c *connection) close() {
+	closeSession(c.config, c.current())
 }
 
 func closeSession(cfg ServerConfig, session *sdk.ClientSession) {
@@ -62,22 +103,31 @@ func closeSession(cfg ServerConfig, session *sdk.ClientSession) {
 	}
 }
 
-func connectOne(ctx context.Context, client *sdk.Client, cfg ServerConfig) (*sdk.ClientSession, []llm.Tool, error) {
+func connectOne(ctx context.Context, client *sdk.Client, cfg ServerConfig) (*connection, []llm.Tool, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 
-	session, err := client.Connect(ctx, newTransport(cfg), nil)
+	conn := &connection{config: cfg, dial: func(ctx context.Context) (*sdk.ClientSession, error) {
+		ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+		defer cancel()
+
+		return client.Connect(ctx, newTransport(cfg), nil)
+	}}
+
+	session, err := conn.dial(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connecting: %w", err)
 	}
 
-	tools, err := listTools(ctx, cfg, session)
+	conn.session = session
+
+	tools, err := listTools(ctx, conn)
 	if err != nil {
-		closeSession(cfg, session)
+		conn.close()
 		return nil, nil, err
 	}
 
-	return session, tools, nil
+	return conn, tools, nil
 }
 
 func newTransport(cfg ServerConfig) sdk.Transport {

@@ -333,7 +333,8 @@ closes the connection; run it again once the daemon is back.
 
 `chat` is interactive: it reads lines from the terminal. Piping input
 (`echo hi | ai-assistant-driver chat`) exits at EOF without waiting for the reply, so scripted use
-is not supported.
+is not supported. A message is limited to 1 MiB once encoded; a longer one gets an
+`error: message too long` line and the daemon closes the session.
 
 `CHAT_SOCKET_PATH` defaults to `$XDG_RUNTIME_DIR/ai-assistant-driver.sock` when that variable is
 set, else a per-uid file in the OS temp dir. A daemon run as a system service usually has no
@@ -373,7 +374,9 @@ Tool availability per channel:
 - Native tools (weather, network, speedtest, `set_volume`, `get_volume`, `set_light`,
   `control_speaker`) are available to both. Weather covers the home location only. The network
   tools (`get_router_clients`, `get_router_network_status`) report the daemon host's own view: its
-  ARP table, interfaces, traffic, Wi-Fi and DHCP leases, not the router's.
+  ARP table, interfaces, traffic, Wi-Fi and DHCP leases, not the router's. Reverse lookups of
+  neighbour names stop after 2 s each. The speedtest downloads up to 25 MB from
+  speed.cloudflare.com and stops after 10 s, timing from the response headers.
 - When an MCP tool has the same name as a tool registered earlier, the first one wins and a warning
   is logged. Native tools are registered first.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
@@ -462,7 +465,9 @@ at a time and compare against the same questions, so you know which change helpe
 
 - While the agent is thinking, a device-side stop request is ignored until the reply arrives or
   `VOICE_REPLY_TIMEOUT` passes. A stop request while listening ends the session.
-- An MCP server that exits is not restarted; its tools return errors until the daemon restarts.
+- An MCP server whose session is gone is reconnected on the next call to one of its tools. A call
+  refused because the session was already closed is retried once. A call in flight when the server
+  exits is not retried, because the server may have run it; the model gets an error saying so.
 - History is shared between the voice and SSH channels. Spoken content can be read by the SSH
   thinker (turns are labelled `[voice]` and the SSH hint warns against acting on them), and typed
   content can be repeated aloud if someone near the speaker asks for it (turns are labelled

@@ -9,6 +9,7 @@ const (
 	EventAudioChunk        EventType = "audio-chunk"
 	EventAudioStop         EventType = "audio-stop"
 	EventTranscript        EventType = "transcript"
+	EventError             EventType = "error"
 	EventInfo              EventType = "info"
 	EventVersion           EventType = "version"
 	EventTranscribe        EventType = "transcribe"

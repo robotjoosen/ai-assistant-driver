@@ -240,18 +240,34 @@ func TestConversationManager_SummarizationTrigger(t *testing.T) {
 		mgr.AddMessageFrom("", "Message", "Response")
 	}
 
-	time.Sleep(200 * time.Millisecond)
+	waitFor(t, 5*time.Second, func() bool { return summaryOf(mgr) == "This is a summary." })
+}
 
-	if got := summaryOf(mgr); got != "This is a summary." {
-		t.Errorf("expected summary 'This is a summary.', got %q", got)
+// waitFor polls condition until it holds, failing the test when timeout passes first.
+func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
+	t.Helper()
+
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+
+	deadline := time.After(timeout)
+
+	for !condition() {
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			t.Fatalf("condition not met within %s", timeout)
+		}
 	}
 }
 
 func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 	tempDir := t.TempDir()
 
+	// A failed call that still returns text: the text must not become the summary.
 	mockClient := &mockLLMClient{
-		err: assertAnError(),
+		response: "leaked partial summary",
+		err:      assertAnError(),
 	}
 
 	mgr, err := NewConversationManager(tempDir, mockClient)
@@ -259,9 +275,11 @@ func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	for i := 0; i < 10; i++ {
+	// Below the summary trigger, so the only summarize call is the synchronous one below.
+	for i := 0; i < 9; i++ {
 		mgr.AddMessageFrom("", "Message", "Response")
 	}
+	mgr.summarize()
 
 	if got := summaryOf(mgr); got != "" {
 		t.Errorf("expected summary to remain empty on error, got %q", got)

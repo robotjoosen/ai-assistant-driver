@@ -2,17 +2,28 @@ package speedtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 )
 
+const (
+	// A 25 MB file: large enough that the transfer, not the connection setup, dominates.
+	defaultDownloadURL = "https://speed.cloudflare.com/__down?bytes=25000000"
+	defaultLatencyURL  = "https://speed.cloudflare.com/__down?bytes=0"
+	// The download stops after this long, so a slow link reports a speed instead of a timeout.
+	defaultDownloadBudget = 10 * time.Second
+)
+
 type Client struct {
-	client       *http.Client
-	latencyURL   string
-	downloadURLs []string
+	client         *http.Client
+	downloadURL    string
+	latencyURL     string
+	downloadBudget time.Duration
 }
 
 type SpeedtestResult struct {
@@ -26,12 +37,9 @@ func NewClient() *Client {
 		client: &http.Client{
 			Timeout: 30 * time.Second,
 		},
-		latencyURL: "https://fast.com",
-		downloadURLs: []string{
-			"https://fast.com/speedtest/assets/speedtest.js",
-			"https://speed.hetzner.de/1MB.bin",
-			"https://proof.ovh.net/files/1Mb.dat",
-		},
+		downloadURL:    defaultDownloadURL,
+		latencyURL:     defaultLatencyURL,
+		downloadBudget: defaultDownloadBudget,
 	}
 }
 
@@ -58,62 +66,70 @@ func (c *Client) GetSpeedtest(ctx context.Context) (*SpeedtestResult, error) {
 	}, nil
 }
 
+// measureLatency times a tiny request from the moment it has a connection to the response
+// headers, so DNS, TCP and TLS setup do not count.
 func (c *Client) measureLatency(ctx context.Context) (int, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.latencyURL, nil)
+	var connected time.Time
+
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected = time.Now() }}
+
+	traceCtx := httptrace.WithClientTrace(ctx, trace)
+
+	req, err := http.NewRequestWithContext(traceCtx, http.MethodGet, c.latencyURL, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("creating latency request: %w", err)
 	}
 
-	start := time.Now()
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("requesting latency probe: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
-	latency := int(time.Since(start).Milliseconds())
-	return latency, nil
+	return int(time.Since(connected).Milliseconds()), nil
 }
 
+// measureDownloadSpeed counts the body bytes that arrive after the response headers, for up to
+// downloadBudget, and returns megabits per second.
 func (c *Client) measureDownloadSpeed(ctx context.Context) (float64, error) {
-	for _, url := range c.downloadURLs {
-		speed, err := c.testURL(ctx, url)
-		if err == nil && speed > 0 {
-			return speed, nil
-		}
-		slog.Debug("speedtest URL failed, trying next", "url", url, "error", err)
-	}
+	downloadCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-	return 0, fmt.Errorf("all speedtest URLs failed")
-}
-
-func (c *Client) testURL(ctx context.Context, url string) (float64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, c.downloadURL, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("creating download request: %w", err)
 	}
 
-	downloadStart := time.Now()
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("requesting download: %w", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		return 0, fmt.Errorf("unexpected status: %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, err
+	start := time.Now()
+	budget := time.AfterFunc(c.downloadBudget, cancel)
+
+	bytesRead, err := io.Copy(io.Discard, resp.Body)
+	elapsed := time.Since(start)
+	budgetSpent := !budget.Stop()
+
+	if err != nil && !(budgetSpent && errors.Is(err, context.Canceled) && ctx.Err() == nil) {
+		return 0, fmt.Errorf("reading download: %w", err)
 	}
 
-	downloadDuration := time.Since(downloadStart)
-	bytesDownloaded := len(body)
+	if bytesRead == 0 || elapsed <= 0 {
+		return 0, errors.New("download returned no data")
+	}
 
-	bitsPerSecond := float64(bytesDownloaded*8) / downloadDuration.Seconds()
-	mbps := bitsPerSecond / 1_000_000
+	return float64(bytesRead*8) / elapsed.Seconds() / 1_000_000, nil
+}
 
-	return mbps, nil
+func closeBody(body io.Closer) {
+	if err := body.Close(); err != nil {
+		slog.Debug("closing speedtest response body", "error", err)
+	}
 }

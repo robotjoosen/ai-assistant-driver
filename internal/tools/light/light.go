@@ -85,9 +85,9 @@ func (t *tool) Execute(_ context.Context, args map[string]any) (string, error) {
 		return "", err
 	}
 
-	on, hasOn := args["on"]
-	colorArg, hasColor := args["color"]
-	brightnessArg, hasBrightness := args["brightness"]
+	// A JSON null means the model left the argument out.
+	on, colorArg, brightnessArg := args["on"], args["color"], args["brightness"]
+	hasOn, hasColor, hasBrightness := on != nil, colorArg != nil, brightnessArg != nil
 
 	if !hasOn && !hasColor && !hasBrightness {
 		return "", errors.New("give on, color or brightness")

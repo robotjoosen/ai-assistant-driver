@@ -29,7 +29,7 @@ MOONSHINE_PYTHON = "~/wyoming/wyoming-moonshine/.venv/bin/python3"
 HISTORY_PATH = "~/.local/share/ai-assistant-driver/history/conversation_history.json"
 SETTING_KEYS = (
     "LLM_MODEL", "LLM_URL", "LLM_THINK", "LLM_KEEP_ALIVE", "TTS_CHUNKED", "VAD_MIN_SILENCE_MS",
-    "STT_PORT", "ESP_HOME_NAME",
+    "STT_PORT", "ESP_HOME_NAME", "ESP_HOME_ADDRESS",
 )
 
 LOG_LINE = re.compile(r'^time=(\S+) level=(\S+) msg=("(?:[^"\\]|\\.)*"|\S+)(.*)$')
@@ -162,38 +162,39 @@ def match_turns(questions: list[dict], turns: list[dict]) -> list[dict | None]:
 # --------------------------------------------------------------- audio matching
 
 
-# The transcriber hears "Okay Nabu" as "Ok, now do", "Ok navu", "Okay, Nadu" and so on.
-WAKE_WORD = re.compile(r"^ok(ay)?,?\s+(n\w*|now)\b", re.IGNORECASE)
-MAX_WAKE_SECONDS = 1.2  # longer means the wake phrase and the question ran together
+# The offsets in `asked` count from when ffmpeg was launched and capture starts a little later, so
+# segments run slightly early against them. A reply ends at least --settle seconds before the next
+# wake phrase, so this much slack cannot pull in a neighbouring turn.
+SLACK_SECONDS = 1.0
 MIN_REPLY_SECONDS = 0.3
 
 
-def match_audio(questions: list[dict], segments: list[dict]) -> list[dict]:
-    """Find, for each question, the segment where it was spoken and the segment holding the reply.
+def match_audio(asked: list[dict], segments: list[dict]) -> list[dict]:
+    """Find, for each question, the segment where it was spoken and the segments holding the reply.
 
-    Every turn is recorded as wake phrase, question, reply. The wake phrase is a segment whose
-    transcript starts like "Ok, now do". Normally the question is the next segment; when the two ran
-    together in one long segment, that segment is the question. The reply is the first sound of at
-    least 0.3 s after the question and before the next wake phrase; a long chunked reply can show up as
-    several such sounds, and `replies` lists all of them. Matching by position, not by
-    words, keeps a misheard question from breaking the pairing.
+    `asked` gives, per question, when the wake phrase (`wake_s`) and the question (`question_s`)
+    started, in seconds from the start of the recording. The question is the last segment that
+    starts by then: the question itself, or the wake phrase when the two ran together in one
+    segment. The reply is every sound of at least 0.3 s after it and before the next wake phrase; a
+    long chunked reply can show up as several, and `replies` lists all of them. Pairing by time, not
+    by words, keeps a misheard question, or a reply that sounds like the wake phrase ("Okay, nine
+    degrees"), from shifting the pairing.
     """
-    wakes = [i for i, seg in enumerate(segments) if WAKE_WORD.match(seg["text"])]
     results = []
-    for n in range(len(questions)):
+    for n, turn in enumerate(asked):
         found = {"question": None, "reply": None, "replies": []}
-        if n < len(wakes):
-            wake = segments[wakes[n]]
-            merged = wake["end_s"] - wake["start_s"] > MAX_WAKE_SECONDS
-            question_index = wakes[n] if merged else wakes[n] + 1
-            limit = wakes[n + 1] if n + 1 < len(wakes) else len(segments)
-            if question_index < limit:
-                found["question"] = segments[question_index]
-                found["replies"] = [
-                    seg for seg in segments[question_index + 1 : limit]
-                    if seg["end_s"] - seg["start_s"] >= MIN_REPLY_SECONDS
-                ]
-                found["reply"] = found["replies"][0] if found["replies"] else None
+        end = asked[n + 1]["wake_s"] - SLACK_SECONDS if n + 1 < len(asked) else float("inf")
+        spoken = [
+            i for i, seg in enumerate(segments)
+            if turn["wake_s"] - SLACK_SECONDS <= seg["start_s"] <= turn["question_s"] + SLACK_SECONDS
+        ]
+        if spoken:
+            found["question"] = segments[spoken[-1]]
+            found["replies"] = [
+                seg for seg in segments[spoken[-1] + 1 :]
+                if seg["start_s"] < end and seg["end_s"] - seg["start_s"] >= MIN_REPLY_SECONDS
+            ]
+            found["reply"] = found["replies"][0] if found["replies"] else None
         results.append(found)
     return results
 
@@ -222,8 +223,12 @@ def set_mac_volume(level: int) -> None:
     subprocess.run(["osascript", "-e", f"set volume output volume {level}"], check=True)
 
 
-def set_device_volume(address: str, level: float) -> float | None:
-    """Set the speaker volume over the ESPHome API; returns the previous level."""
+def set_device_volume(address: str, level: float, restoring: bool = False) -> float | None:
+    """Set the speaker volume over the ESPHome API; returns the previous level.
+
+    Unless `restoring`, raises RuntimeError without changing anything when the device does not
+    report its current volume, because that volume could not be put back after the run.
+    """
     import asyncio
 
     import aioesphomeapi
@@ -232,18 +237,36 @@ def set_device_volume(address: str, level: float) -> float | None:
         host, _, port = address.partition(":")
         client = aioesphomeapi.APIClient(host, int(port or 6053), None)
         await client.connect(login=True)
-        entities, _ = await client.list_entities_services()
-        key = next(e.key for e in entities if type(e).__name__ == "MediaPlayerInfo")
-        states: list = []
-        client.subscribe_states(lambda s: states.append(s) if type(s).__name__ == "MediaPlayerEntityState" else None)
-        await asyncio.sleep(2)
-        previous = states[-1].volume if states else None
-        client.media_player_command(key, volume=level)
-        await asyncio.sleep(1.5)
-        await client.disconnect()
-        return previous
+        try:
+            entities, _ = await client.list_entities_services()
+            key = next(e.key for e in entities if type(e).__name__ == "MediaPlayerInfo")
+            states: list = []
+            client.subscribe_states(lambda s: states.append(s) if type(s).__name__ == "MediaPlayerEntityState" else None)
+            await asyncio.sleep(2)
+            if not states and not restoring:
+                raise RuntimeError(
+                    f"the device at {address} sent no media player state within 2 s, so its volume "
+                    "could not be restored afterwards; volume left unchanged"
+                )
+            previous = states[-1].volume if states else None
+            client.media_player_command(key, volume=level)
+            await asyncio.sleep(1.5)
+            return previous
+        finally:
+            await client.disconnect()
 
     return asyncio.run(go())
+
+
+def device_address(flag: str | None, settings: dict) -> str:
+    """The device's host:port for --device-volume: the --device flag, else ESP_HOME_ADDRESS."""
+    address = flag or settings.get("ESP_HOME_ADDRESS")
+    if not address:
+        raise SystemExit(
+            "--device-volume needs the device's address: set ESP_HOME_ADDRESS in the daemon's "
+            "config.env or pass --device host:port"
+        )
+    return address
 
 
 def collect_settings(host: str) -> dict:
@@ -280,6 +303,7 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
          "-af", f"volume={args.mic_gain_db}dB,alimiter=limit=0.95", "-ac", "1", "-ar", "16000", str(recording)],
         stdin=subprocess.PIPE,
     )
+    recording_started = time.time()
     time.sleep(1.5)
 
     asked = []
@@ -289,7 +313,7 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
             outcomes = count("voice timing") + count("no transcript received")
             ends = count("sending voice assistant end event to ESPHome")
 
-            speak(spec["voice"], spec["wake_phrase"])
+            wake_at, _ = speak(spec["voice"], spec["wake_phrase"])
             time.sleep(0.8)
             said_at, said_until = speak(spec["voice"], question["text"])
 
@@ -304,7 +328,12 @@ def run_questions(args, spec: dict, run_dir: Path, recording: Path) -> dict:
 
             for message in history_since(host, start_utc):
                 seen[message["timestamp"]] = message
-            asked.append({"id": question["id"], "said_for_s": round(said_until - said_at, 2)})
+            asked.append({
+                "id": question["id"],
+                "said_for_s": round(said_until - said_at, 2),
+                "wake_s": round(wake_at - recording_started, 2),
+                "question_s": round(said_at - recording_started, 2),
+            })
             print(f"  question {question['id']:>2} done: {question['text']}")
             time.sleep(args.settle)
     finally:
@@ -513,10 +542,9 @@ def main() -> None:
     settings = collect_settings(args.host)
     original_mac = mac_volume()
     original_device = None
-    device_address = args.device or settings.get("ESP_HOME_ADDRESS")
+    address = device_address(args.device, settings) if args.device_volume is not None else None
     try:
         if args.device_volume is not None:
-            address = device_address or "192.168.2.49:6053"
             original_device = set_device_volume(address, args.device_volume)
         set_mac_volume(args.mac_volume)
 
@@ -525,14 +553,14 @@ def main() -> None:
     finally:
         set_mac_volume(original_mac)
         if original_device is not None:
-            set_device_volume(device_address or "192.168.2.49:6053", original_device)
+            set_device_volume(address, original_device, restoring=True)
 
     entries = journal(args.host, run["start_text"])
     turns = [summarize_turn(t) for t in split_turns(entries)]
     matched = match_turns(spec["questions"], turns)
     history = run["history"]
     analysis = analyze_recording(args.host, recording)
-    audio = match_audio(spec["questions"], analysis["segments"])
+    audio = match_audio(run["asked"], analysis["segments"])
 
     rows = build_rows(spec, run, matched, audio, history)
     summary = {metric: stats([r.get(metric) for r in rows]) for metric in METRICS}
