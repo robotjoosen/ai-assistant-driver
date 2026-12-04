@@ -311,8 +311,10 @@ one of `ESP_HOME_ADDRESS` or `ESP_HOME_NAME` are required.
 | `LLM_THINK` | unset | `false` turns off a reasoning model's thinking phase (faster, applies to all channels); `true` turns it on. Unset leaves it to the model. Setting it on a model without thinking support can make Ollama return an error. |
 | `LLM_KEEP_ALIVE` | unset | How long Ollama keeps the model loaded after a request, e.g. `30m`. Unset uses the server default. |
 | `TTS_CHUNKED` | `false` | Experimental. Speaks a voice reply, and a chat reply spoken with `/speak`, sentence by sentence: the first sentence is handed to the device while the rest is synthesized and queued behind it (ESPHome enqueue command). The first piece is about 30 characters or more so speech starts early, the rest about 60. Replies that make only one piece are spoken as one file. `voice timing` `tts_ms` then covers only the first piece. If the player runs dry between pieces there is an audible gap. |
-| `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. |
-| `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the audio should have finished playing, before ending the voice session anyway. The audio's own length is added, so a long reply is not cut off. |
+| `VOICE_REPLY_TIMEOUT` | `3m` | How long the voice channel waits for the agent's reply. It also bounds the listening phase, so a device that drops off mid-sentence does not leave the session stuck. |
+| `VOICE_PLAYBACK_TIMEOUT` | `30s` | How long to wait for the media player to report idle after the audio should have finished playing, before ending the voice session anyway. The length of all audio queued so far is added, so a long or chunked reply is not cut off. |
+| `WEATHER_LATITUDE` / `WEATHER_LONGITUDE` | unset | Home location for the weather tool. Unset, the tool looks the location up from the public IP on first use; a failed lookup is an error and is tried again on the next call. |
+| `TTS_HTTP_HOST` / `TTS_HTTP_PORT` | see `.env.example` | Address the device uses to fetch reply audio. The server listens on all interfaces and serves only `/api/tts/audio/` (see [docs/openapi.yaml](./docs/openapi.yaml)); it has no control routes. |
 | `SPEAK_QUEUE_TIMEOUT` | `30s` | How long a chat reply waits to be spoken while the device is busy before it is dropped. |
 | `AGENT_MESSAGE_TIMEOUT` | `2m` | Upper bound for the agent to handle one message, on any channel. |
 | `CHAT_SOCKET_PATH` | see below | Unix socket the daemon listens on and `chat` connects to. |
@@ -331,7 +333,8 @@ closes the connection; run it again once the daemon is back.
 
 `chat` is interactive: it reads lines from the terminal. Piping input
 (`echo hi | ai-assistant-driver chat`) exits at EOF without waiting for the reply, so scripted use
-is not supported.
+is not supported. A message is limited to 1 MiB once encoded; a longer one gets an
+`error: message too long` line and the daemon closes the session.
 
 `CHAT_SOCKET_PATH` defaults to `$XDG_RUNTIME_DIR/ai-assistant-driver.sock` when that variable is
 set, else a per-uid file in the OS temp dir. A daemon run as a system service usually has no
@@ -368,8 +371,20 @@ Tool availability per channel:
   directly: their result is the reply, and the model is not asked to word it, which saves a model
   call of about 0.4 to 0.8 s. If one fails, or a call to another tool is in the same round, the
   model words the results as usual.
-- Native tools (weather, OpenWrt, speedtest, `set_volume`, `get_volume`, `set_light`,
-  `control_speaker`) are available to both.
+- Native tools (weather, network, speedtest, `set_volume`, `get_volume`, `set_light`,
+  `control_speaker`) are available to both. Weather covers the home location only. The network
+  tools (`get_router_clients`, `get_router_network_status`) report the daemon host's own view: its
+  ARP table, interfaces, traffic, Wi-Fi and DHCP leases, not the router's. Reverse lookups of
+  neighbour names stop after 2 s each. The speedtest downloads up to 25 MB from
+  speed.cloudflare.com and stops after 10 s, timing from the response headers.
+- `remember` and `forget` (both channels) keep facts across conversations. The rolling summary is
+  rewritten every 10 turns and loses older facts; a remembered fact stays as written until
+  forgotten. Facts are stored in `conversation_history.json` under `HISTORY_STORAGE_PATH` and
+  listed with their id and channel (`#3 [voice] ...`) in every prompt, so they cost prompt
+  length: at most 50 facts of 500 characters each. Anything the microphone hears can add a fact,
+  and an SSH session sees it labelled `[voice]`.
+- When an MCP tool has the same name as a tool registered earlier, the first one wins and a warning
+  is logged. Native tools are registered first.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample
   firmware); `get_volume` reports the volume and mute state the device last sent. Both fail with
   an error when the device has not sent its media player state yet. `set_light` takes `phase`
@@ -454,9 +469,11 @@ at a time and compare against the same questions, so you know which change helpe
 
 ## Known limitations
 
-- While the agent is thinking, ESPHome Idle events (including a genuine device-side stop request)
-  are ignored until the reply arrives or `VOICE_REPLY_TIMEOUT` passes. The ESPHome client maps the
-  stop request, RUN_END and unrecognised events all to Idle.
+- While the agent is thinking, a device-side stop request is ignored until the reply arrives or
+  `VOICE_REPLY_TIMEOUT` passes. A stop request while listening ends the session.
+- An MCP server whose session is gone is reconnected on the next call to one of its tools. A call
+  refused because the session was already closed is retried once. A call in flight when the server
+  exits is not retried, because the server may have run it; the model gets an error saying so.
 - History is shared between the voice and SSH channels. Spoken content can be read by the SSH
   thinker (turns are labelled `[voice]` and the SSH hint warns against acting on them), and typed
   content can be repeated aloud if someone near the speaker asks for it (turns are labelled

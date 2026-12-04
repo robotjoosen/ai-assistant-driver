@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+
+	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 )
 
-type clientsTool struct {
-	client *Client
+type clientsTool struct{}
+
+// NewTools returns the tools that report this host's view of the network.
+func NewTools() []llm.Tool {
+	return []llm.Tool{&clientsTool{}, &networkStatusTool{}}
 }
 
 func (t *clientsTool) Name() string {
@@ -15,7 +20,9 @@ func (t *clientsTool) Name() string {
 }
 
 func (t *clientsTool) Description() string {
-	return "Get all devices connected to the OpenWrt router. Returns a list of connected clients including their IP address, MAC address, and hostname if available."
+	return "List the devices this host sees on its local network (its ARP table), with IP address, " +
+		"MAC address and hostname when reverse DNS knows it. This is the view from the host that " +
+		"runs the assistant, not the router's list of clients."
 }
 
 func (t *clientsTool) Parameters() map[string]any {
@@ -23,7 +30,7 @@ func (t *clientsTool) Parameters() map[string]any {
 }
 
 func (t *clientsTool) Execute(ctx context.Context, args map[string]any) (string, error) {
-	devices, err := t.client.GetConnectedClients()
+	devices, err := connectedClients(ctx)
 	if err != nil {
 		slog.Error("failed to get router clients", "error", err)
 		return "", err

@@ -66,7 +66,7 @@ func TestThinkingPhase_PrependsHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewConversationManager() error = %v", err)
 	}
-	manager.AddMessage("earlier question", "earlier answer")
+	manager.AddMessageFrom("", "earlier question", "earlier answer")
 
 	client := &fakeChatClient{replies: []chatReply{{response: "done"}}}
 	phase := newThinkingPhaseWithTool(client, manager, &fakeTool{})

@@ -21,7 +21,6 @@ const (
 	PhaseIdle Phase = iota
 	PhaseListening
 	PhaseThinking
-	PhaseReply
 )
 
 func (p Phase) String() string {
@@ -32,23 +31,12 @@ func (p Phase) String() string {
 		return "listening"
 	case PhaseThinking:
 		return "thinking"
-	case PhaseReply:
-		return "reply"
 	default:
 		return "unknown"
 	}
 }
 
-type ErrorEvent struct {
-	Phase       Phase
-	Message     string
-	Recoverable bool
-}
-
 var (
-	ErrNotIdle          = fmt.Errorf("controller not in idle state")
-	ErrInvalidPhase     = fmt.Errorf("invalid phase for operation")
-	ErrControllerNotSet = fmt.Errorf("controller not configured")
 	ErrNoMediaPlayer    = errors.New("the device's media player is not known yet")
 	ErrNoLight          = errors.New("the device's light is not known yet")
 	ErrInvalidLight     = errors.New("invalid light setting")
@@ -61,8 +49,8 @@ type RGB struct {
 	B int
 }
 
-// DefaultReplyTimeout is how long the controller waits for the agent's reply
-// when Config.ReplyTimeout is not set.
+// DefaultReplyTimeout bounds the listening phase and the wait for the agent's reply when
+// Config.ReplyTimeout is not set.
 const DefaultReplyTimeout = 3 * time.Minute
 
 // DefaultPlaybackTimeout is how long the controller waits for the media player to report
@@ -84,19 +72,13 @@ type Config struct {
 	// is unknown.
 	LightKey func(name string) uint32
 	// ChunkedTTS speaks a voice reply sentence by sentence (experimental).
-	ChunkedTTS     bool
-	Conversational ConversationalConfig
-}
-
-type ConversationalConfig struct {
+	ChunkedTTS bool
+	// StoragePath is the directory synthesized WAV files are written to.
 	StoragePath string
 }
 
 // status is what other goroutines may read of the controller.
 type status struct {
-	phase       Phase
-	transcript  string
-	llmResponse string
 	volume      float32
 	muted       bool
 	playerKnown bool
@@ -116,9 +98,10 @@ type Controller struct {
 	muted        bool
 	playerKnown  bool
 
-	pendingID     string
-	thinkingTimer *time.Timer
-	playbackTimer *time.Timer
+	pendingID      string
+	phaseTimer     *time.Timer
+	playbackTimer  *time.Timer
+	playbackEndsAt time.Time
 
 	chunkCancel          context.CancelFunc
 	chunkResults         chan chunkResult
@@ -135,7 +118,6 @@ type Controller struct {
 	audioEvents          <-chan esphome.AudioEvent
 	mediaPlayerEvents    <-chan esphome.MediaPlayerEvent
 	commands             chan<- esphome.Command
-	errors               chan ErrorEvent
 
 	getMediaPlayerKey func() uint32
 
@@ -176,7 +158,6 @@ func New(
 		audioEvents:          audioEvents,
 		mediaPlayerEvents:    mediaPlayerEvents,
 		commands:             commands,
-		errors:               make(chan ErrorEvent, 10),
 	}
 }
 
@@ -191,10 +172,6 @@ func (c *Controller) Deliver(ctx context.Context, reply agent.Reply) error {
 	case <-ctx.Done():
 		return fmt.Errorf("delivering reply to the controller: %w", ctx.Err())
 	}
-}
-
-func (c *Controller) Errors() <-chan ErrorEvent {
-	return c.errors
 }
 
 func (c *Controller) Run(ctx context.Context) {
@@ -225,8 +202,8 @@ func (c *Controller) Run(ctx context.Context) {
 			c.handleChunk(res)
 		case <-c.speakerStops:
 			c.handleSpeakerStop()
-		case <-c.thinkingTimeout():
-			c.handleThinkingTimeout()
+		case <-c.phaseTimeout():
+			c.handlePhaseTimeout()
 		case <-c.playbackTimeout():
 			c.handlePlaybackTimeout()
 		case text := <-c.announceRequests:
@@ -237,9 +214,6 @@ func (c *Controller) Run(ctx context.Context) {
 
 		c.drainAnnouncements()
 		c.published.Store(&status{
-			phase:       c.phase,
-			transcript:  c.transcript,
-			llmResponse: c.llmResponse,
 			volume:      c.volume,
 			muted:       c.muted,
 			playerKnown: c.playerKnown,
@@ -271,13 +245,13 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 		return
 	}
 
-	c.playerIdle = true
-
 	if !c.playbackSeen {
 		slog.Debug("ignoring media player idle before playback started")
 
 		return
 	}
+
+	c.playerIdle = true
 
 	if c.chunking() && !c.chunksDone {
 		slog.Info("media player idle while more of the reply is coming")
@@ -290,7 +264,7 @@ func (c *Controller) handleMediaPlayerEvent(event esphome.MediaPlayerEvent) {
 }
 
 func (c *Controller) finishPlayback() {
-	slog.Info("media player idle, cleaning up TTS file")
+	slog.Info("playback finished, cleaning up TTS file")
 	c.stopPlaybackTimer()
 	c.ttsCleanup()
 	c.ttsCleanup = nil
@@ -307,50 +281,12 @@ func (c *Controller) finishPlayback() {
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
 }
 
-// CurrentPhase, CurrentTranscript and CurrentLLMResponse are safe to call from any goroutine.
-// They report the state after the last event Run handled.
-func (c *Controller) CurrentPhase() Phase {
-	return c.snapshot().phase
-}
-
-func (c *Controller) CurrentTranscript() string {
-	return c.snapshot().transcript
-}
-
-func (c *Controller) CurrentLLMResponse() string {
-	return c.snapshot().llmResponse
-}
-
 // Volume reports the speaker volume (0 to 1) and mute state the device last sent. known is false
 // until the device has sent its media player state.
 func (c *Controller) Volume() (level float32, muted, known bool) {
 	s := c.snapshot()
 
 	return s.volume, s.muted, s.playerKnown
-}
-
-func (c *Controller) TriggerListening() error {
-	if phase := c.snapshot().phase; phase != PhaseIdle {
-		return fmt.Errorf("%w: current phase is %s, expected %s", ErrNotIdle, phase, PhaseIdle)
-	}
-	slog.Info("triggering listening mode")
-	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantStart}
-	return nil
-}
-
-func (c *Controller) TriggerTTS(text string) error {
-	if phase := c.snapshot().phase; phase != PhaseIdle && phase != PhaseReply {
-		return fmt.Errorf("%w: cannot trigger TTS in %s phase", ErrInvalidPhase, phase)
-	}
-	slog.Info("triggering TTS", "text", text)
-
-	audio, err := c.config.TTSSynthesizer.Synthesize(context.Background(), text)
-	if err != nil {
-		return fmt.Errorf("TTS synthesis failed: %w", err)
-	}
-
-	slog.Info("TTS synthesized successfully", "pcm_size", len(audio.PCM), "sample_rate", audio.SampleRate)
-	return nil
 }
 
 func (c *Controller) SetVolume(level float32) error {

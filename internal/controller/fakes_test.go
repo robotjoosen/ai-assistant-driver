@@ -11,10 +11,11 @@ import (
 
 type fakeSynthesizer struct {
 	audio tts.Audio
+	err   error
 }
 
 func (f fakeSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
-	return f.audio, nil
+	return f.audio, f.err
 }
 
 func (f fakeSynthesizer) Close() error { return nil }
@@ -35,11 +36,17 @@ type fakeTranscriber struct {
 	text    string
 	silence bool
 	recvErr error
+	sendErr error
+	sends   int
 	closed  int
 }
 
-func (f *fakeTranscriber) SendAudio([]byte) error { return nil }
-func (f *fakeTranscriber) SendAudioStop() error   { return nil }
+func (f *fakeTranscriber) SendAudio([]byte) error {
+	f.sends++
+
+	return f.sendErr
+}
+func (f *fakeTranscriber) SendAudioStop() error { return nil }
 func (f *fakeTranscriber) Recv() (*stt.Transcript, error) {
 	if f.recvErr != nil {
 		return nil, f.recvErr
@@ -53,7 +60,6 @@ func (f *fakeTranscriber) Close() error {
 	return nil
 }
 func (f *fakeTranscriber) Reset()                {}
-func (f *fakeTranscriber) ResetVAD()             {}
 func (f *fakeTranscriber) SilenceDetected() bool { return f.silence }
 
 type fakeInbox struct {

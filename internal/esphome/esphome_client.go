@@ -52,6 +52,18 @@ const (
 	msgVoiceAssistantAudio     = 106
 )
 
+// maxFrameLength caps one plaintext frame. The largest real message, a voice audio chunk, is a
+// few kB; a larger length comes from a broken or hostile peer and must not drive an allocation.
+const maxFrameLength = 1 << 20
+
+var (
+	errInvalidPreamble = errors.New("invalid frame preamble, want 0x00 (plaintext)")
+	errFrameTooLarge   = errors.New("frame length over limit")
+
+	ErrConnectionLost = errors.New("connection to ESPHome device lost")
+	ErrClientClosed   = errors.New("ESPHome client closed")
+)
+
 type pendingRequest struct {
 	responseTypeID uint64
 	responseChan   chan proto.Message
@@ -64,8 +76,9 @@ type ESPHomeClient struct {
 	closed       bool
 	wg           sync.WaitGroup
 	msgChan      chan proto.Message
-	stopChan     chan struct{}
+	connClosed   chan struct{}
 	disconnected chan struct{}
+	readDone     chan struct{}
 	conn         net.Conn
 	apiConn      connection.ApiConnection
 
@@ -79,8 +92,9 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 		// Sized for the entity list the device sends right after connecting, before the handler
 		// catches up; at 10 the daemon dropped about 5 entity messages on every connect.
 		msgChan:      make(chan proto.Message, 256),
-		stopChan:     make(chan struct{}),
+		connClosed:   make(chan struct{}),
 		disconnected: make(chan struct{}, 1),
+		readDone:     make(chan struct{}),
 		pendingReqs:  make(map[uint64]*pendingRequest),
 	}
 }
@@ -102,10 +116,6 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if c.apiConn != nil {
-		return nil
-	}
-
 	conn, err := newDialer().Dial("tcp", c.address)
 	if err != nil {
 		slog.Error("failed to dial ESPHome device", "error", err)
@@ -117,16 +127,16 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 	apiConn, err := connection.GetConnection(conn, 10*time.Second, "")
 	if err != nil {
 		slog.Error("failed to create API connection", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("failed to create API connection: %w", err)
 	}
 
 	c.apiConn = apiConn
 
 	if err := apiConn.Handshake(); err != nil {
 		slog.Error("handshake failed", "error", err)
-		conn.Close()
-		return err
+		closeConn(conn)
+		return fmt.Errorf("handshake failed: %w", err)
 	}
 
 	c.wg.Add(1)
@@ -137,10 +147,11 @@ func (c *ESPHomeClient) Connect(ctx context.Context) error {
 
 func (c *ESPHomeClient) readLoop(reader *bufio.Reader) {
 	defer c.wg.Done()
+	defer close(c.readDone)
 
 	for {
 		select {
-		case <-c.stopChan:
+		case <-c.connClosed:
 			return
 		default:
 			msg, err := c.readRawMessage(reader)
@@ -167,9 +178,17 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
+	if preamble != 0x00 {
+		return nil, fmt.Errorf("%w: got %#x", errInvalidPreamble, preamble)
+	}
+
 	length, err := readUvarint(reader)
 	if err != nil {
 		return nil, err
+	}
+
+	if length > maxFrameLength {
+		return nil, fmt.Errorf("%w: %d bytes, limit %d", errFrameTooLarge, length, maxFrameLength)
 	}
 
 	typeID, err := readUvarint(reader)
@@ -182,7 +201,7 @@ func (c *ESPHomeClient) readRawMessage(reader *bufio.Reader) (proto.Message, err
 		return nil, err
 	}
 
-	slog.Debug("received raw message", "preamble", preamble, "typeID", typeID, "length", length)
+	slog.Debug("received raw message", "typeID", typeID, "length", length)
 
 	msg := getMessageForTypeID(typeID)
 	if msg == nil {
@@ -289,7 +308,9 @@ func (c *ESPHomeClient) routeMessage(msg proto.Message) {
 	slog.Debug("received message", "type", proto.MessageName(msg), "typeID", msgTypeID)
 
 	if _, ok := msg.(*api.PingRequest); ok {
-		c.sendWithTypeID(msgPingResponse, &api.PingResponse{})
+		if err := c.sendWithTypeID(msgPingResponse, &api.PingResponse{}); err != nil {
+			slog.Warn("answering ping", "error", err)
+		}
 		return
 	}
 
@@ -308,7 +329,7 @@ func (c *ESPHomeClient) routeMessage(msg proto.Message) {
 
 	select {
 	case c.msgChan <- msg:
-	case <-c.stopChan:
+	case <-c.connClosed:
 	default:
 		slog.Warn("message channel full, dropping")
 	}
@@ -353,21 +374,6 @@ func (c *ESPHomeClient) Hello() error {
 	return nil
 }
 
-func (c *ESPHomeClient) Login(password string) error {
-	slog.Debug("→ Connect (login)")
-
-	_, err := c.sendAndWaitForResponse(&api.ConnectRequest{
-		Password: password,
-	}, msgConnectResponse)
-	if err != nil {
-		slog.Warn("Login failed (continuing anyway)", "error", err)
-		return err
-	}
-
-	slog.Info("Login successful")
-	return nil
-}
-
 func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID uint64) (proto.Message, error) {
 	slog.Debug("→ sending message (waiting)", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 
@@ -381,24 +387,25 @@ func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID
 	}
 	c.pendingMu.Unlock()
 
-	if err := c.apiConn.Write(msg); err != nil {
+	defer func() {
 		c.pendingMu.Lock()
 		delete(c.pendingReqs, responseTypeID)
 		c.pendingMu.Unlock()
+	}()
+
+	if err := c.apiConn.Write(msg); err != nil {
 		slog.Error("write failed", "type", proto.MessageName(msg), "error", err)
 		return nil, err
 	}
 
 	select {
 	case resp := <-responseChan:
-		c.pendingMu.Lock()
-		delete(c.pendingReqs, responseTypeID)
-		c.pendingMu.Unlock()
 		return resp, nil
+	case <-c.readDone:
+		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
+	case <-c.connClosed:
+		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
 	case <-time.After(10 * time.Second):
-		c.pendingMu.Lock()
-		delete(c.pendingReqs, responseTypeID)
-		c.pendingMu.Unlock()
 		slog.Error("timeout waiting for response", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
 		return nil, context.DeadlineExceeded
 	}
@@ -426,80 +433,19 @@ func (c *ESPHomeClient) sendWithTypeID(msgTypeID uint64, msg proto.Message) erro
 	frame := buf.Bytes()
 	slog.Debug("→ sending raw message", "typeID", msgTypeID, "type", proto.MessageName(msg), "size", len(data), "frame", formatHex(frame))
 
-	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return fmt.Errorf("failed to set write deadline: %w", err)
+	}
 	if _, err := c.conn.Write(frame); err != nil {
-		slog.Error("send failed", "type", proto.MessageName(msg), "error", err)
-		return err
-	}
+		slog.Error("send failed, dropping the connection", "type", proto.MessageName(msg), "error", err)
 
-	return nil
-}
+		// A partial frame may be on the wire, and a dead peer would otherwise keep readLoop blocked
+		// through minutes of TCP retransmission; closing makes it fail and the reconnect run.
+		if closeErr := c.conn.Close(); closeErr != nil {
+			slog.Warn("failed to close connection after send error", "error", closeErr)
+		}
 
-func (c *ESPHomeClient) SendMessage(msgTypeID uint64, msg proto.Message) error {
-	return c.sendWithTypeID(msgTypeID, msg)
-}
-
-func (c *ESPHomeClient) SendMediaPlayerCommand(key uint32, command api.MediaPlayerCommand) error {
-	slog.Debug("→ MediaPlayerCommand", "key", key, "command", command)
-
-	msg := &api.MediaPlayerCommandRequest{
-		Key:        key,
-		HasCommand: true,
-		Command:    command,
-	}
-
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		slog.Error("failed to send MediaPlayerCommand", "error", err)
-		return err
-	}
-
-	slog.Debug("MediaPlayerCommand sent", "key", key, "command", command)
-	return nil
-}
-
-func (c *ESPHomeClient) SendMediaPlayerVolume(key uint32, volume float32) error {
-	slog.Debug("→ MediaPlayerVolume", "key", key, "volume", volume)
-
-	msg := &api.MediaPlayerCommandRequest{
-		Key:       key,
-		HasVolume: true,
-		Volume:    volume,
-	}
-
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		slog.Error("failed to send MediaPlayerVolume", "error", err)
-		return err
-	}
-
-	slog.Debug("MediaPlayerVolume sent", "key", key, "volume", volume)
-	return nil
-}
-
-// SendLightRequest sends a prepared light command to the device.
-func (c *ESPHomeClient) SendLightRequest(msg *api.LightCommandRequest) error {
-	if err := c.SendMessage(msgLightCommandRequest, msg); err != nil {
-		return fmt.Errorf("sending light request: %w", err)
-	}
-
-	return nil
-}
-
-// SendMediaPlayerRequest sends a prepared media player command to the device.
-func (c *ESPHomeClient) SendMediaPlayerRequest(msg *api.MediaPlayerCommandRequest) error {
-	if err := c.SendMessage(msgMediaPlayerCommandRequest, msg); err != nil {
-		return fmt.Errorf("sending media player request: %w", err)
-	}
-
-	return nil
-}
-
-func (c *ESPHomeClient) sendWithApiConn(msg proto.Message) error {
-	slog.Debug("→ sending via apiConn", "type", proto.MessageName(msg))
-
-	c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if err := c.apiConn.Write(msg); err != nil {
-		slog.Error("apiConn write failed", "type", proto.MessageName(msg), "error", err)
-		return err
+		return fmt.Errorf("failed to send %s: %w", proto.MessageName(msg), err)
 	}
 
 	return nil
@@ -560,10 +506,6 @@ func (c *ESPHomeClient) Messages() <-chan proto.Message {
 	return c.msgChan
 }
 
-func (c *ESPHomeClient) Done() <-chan struct{} {
-	return c.stopChan
-}
-
 func (c *ESPHomeClient) ConnectionLost() <-chan struct{} {
 	return c.disconnected
 }
@@ -578,22 +520,12 @@ func (c *ESPHomeClient) Close() error {
 
 	c.closed = true
 
-	c.pendingMu.Lock()
-	for _, req := range c.pendingReqs {
-		close(req.responseChan)
-	}
-	c.pendingReqs = make(map[uint64]*pendingRequest)
-	c.pendingMu.Unlock()
-
-	close(c.stopChan)
+	close(c.connClosed)
 
 	if c.conn != nil {
-		c.conn.Close()
-		c.conn = nil
-	}
-
-	if c.apiConn != nil {
-		c.apiConn = nil
+		if err := c.conn.Close(); err != nil {
+			slog.Debug("closing ESPHome connection", "error", err)
+		}
 	}
 
 	c.wg.Wait()
@@ -601,4 +533,10 @@ func (c *ESPHomeClient) Close() error {
 	close(c.msgChan)
 
 	return nil
+}
+
+func closeConn(conn net.Conn) {
+	if err := conn.Close(); err != nil {
+		slog.Debug("closing failed connection", "error", err)
+	}
 }

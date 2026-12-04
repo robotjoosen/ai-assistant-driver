@@ -28,7 +28,7 @@ func announceController(t *testing.T) (
 		STT:            &fakeTranscriber{},
 		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      wavServer,
-		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:    t.TempDir(),
 	}, voiceEvents, nil, mediaEvents, commands, func() uint32 { return testMediaPlayerKey })
 
 	return c, commands, wavServer, voiceEvents, mediaEvents
@@ -143,7 +143,6 @@ func TestController_AnnouncementWaitsWhileBusyThenPlays(t *testing.T) {
 	}{
 		{"listening", func(c *Controller) { c.phase = PhaseListening }},
 		{"thinking", func(c *Controller) { c.phase = PhaseThinking }},
-		{"replying", func(c *Controller) { c.phase = PhaseReply }},
 		{"playback_pending", func(c *Controller) { c.ttsCleanup = func() {} }},
 	}
 	for _, tt := range tests {
@@ -177,8 +176,11 @@ func TestController_AnnouncementPlaysAfterReturningToIdleInRun(t *testing.T) {
 	defer stop()
 
 	mustSpeak(t, c, "hello")
-	voiceEvents <- esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseIdle}
+	voiceEvents <- esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseStopped}
 
+	if cmd := receiveCommand(t, commands); cmd.Type != esphome.CommandVoiceAssistantEnd {
+		t.Fatalf("command type = %v, want CommandVoiceAssistantEnd", cmd.Type)
+	}
 	requirePlayMedia(t, receiveCommand(t, commands), "http://x/announce.wav")
 }
 

@@ -87,6 +87,9 @@ func TestTool_Execute(t *testing.T) {
 		{name: "unknown_change", args: map[string]any{"change": "sideways"}, wantErr: true},
 		{name: "both_arguments", args: map[string]any{"level": float64(10), "change": "up"}, wantErr: true},
 		{name: "no_arguments", args: map[string]any{}, wantErr: true},
+		{name: "null_level_with_change", args: map[string]any{"level": nil, "change": "up"}, wantResult: "Volume turned up."},
+		{name: "null_change_with_level", args: map[string]any{"level": float64(30), "change": nil}, wantResult: "Volume set to 30 percent."},
+		{name: "both_null", args: map[string]any{"level": nil, "change": nil}, wantErr: true},
 	}
 
 	for _, tt := range tests {

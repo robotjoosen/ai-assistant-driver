@@ -46,6 +46,8 @@ delay between the end of a question and the first sound of the reply. It is dele
   it out to test at the volume the device already has. Do not use 1.0: on 2026-11-29 a run at full
   volume made the device's microphone noise floor rise about fivefold after three turns, and most
   questions were then not understood (see `docs/benchmarks/2026-11-29-device-volume-100.md`).
+  The device's address comes from `--device host:port`, else from `ESP_HOME_ADDRESS` in the
+  daemon's `config.env`. With neither, the run stops before it starts.
 - `--mic-gain-db` (default 12) adds gain to the recording, so a reply at the normal volume can still
   be transcribed.
 - `--mac-volume` sets the level of the spoken questions (default 55). The Mac volume is restored.

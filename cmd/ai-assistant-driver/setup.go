@@ -10,7 +10,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/config"
 	"github.com/robotjoosen/ai-assistant-driver/internal/esphome"
 	"github.com/robotjoosen/ai-assistant-driver/internal/history"
-	"github.com/robotjoosen/ai-assistant-driver/internal/http"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm"
 	"github.com/robotjoosen/ai-assistant-driver/internal/llm/ollama"
 	"github.com/robotjoosen/ai-assistant-driver/internal/phases"
@@ -25,8 +24,7 @@ import (
 func loadConfiguration() (*config.Config, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		slog.Error("failed to load configuration", "error", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("failed to load configuration: %w", err)
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
@@ -46,13 +44,8 @@ func connectToESPHome(shutdownCtx context.Context, address, name string) (*espho
 		client.StartDiscovery(shutdownCtx, name)
 	}
 
-	if err := client.ConnectWithRetry(shutdownCtx); err != nil {
+	if err := client.ConnectAndSubscribe(shutdownCtx); err != nil {
 		return nil, fmt.Errorf("failed to connect to ESPHome device: %w", err)
-	}
-
-	if err := client.SubscribeVoiceAssistant(shutdownCtx); err != nil {
-		client.Close()
-		return nil, fmt.Errorf("failed to subscribe to voice assistant: %w", err)
 	}
 
 	client.StartReconnectionHandler(shutdownCtx)
@@ -62,7 +55,7 @@ func connectToESPHome(shutdownCtx context.Context, address, name string) (*espho
 	return client, nil
 }
 
-func newSTTTranscriber(ctx context.Context, cfg *config.Config) (stt.Transcriber, error) {
+func newSTTTranscriber(cfg *config.Config) (stt.Transcriber, error) {
 	if cfg.Conversational.Host == "" && cfg.Conversational.Port == 0 {
 		return nil, fmt.Errorf("STT configuration is required. Please set STT_HOST and STT_PORT")
 	}
@@ -104,14 +97,7 @@ func redactedURL(raw string) string {
 	return parsed.Redacted()
 }
 
-func newHTTPServer(cfg *config.Config) *http.Server {
-	server := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
-	server.SetAPIKey(cfg.API.APIKey)
-
-	return server
-}
-
-func newTTSSynthesizer(ctx context.Context, cfg *config.Config) (tts.Synthesizer, error) {
+func newTTSSynthesizer(cfg *config.Config) (tts.Synthesizer, error) {
 	synthesizer, err := tts.NewSynthesizer(cfg.Conversational)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize TTS synthesizer: %w", err)
@@ -134,24 +120,12 @@ func newHistoryManager(cfg *config.Config, llmClient llm.Client) (*history.Conve
 }
 
 func newNativeTools(cfg *config.Config) []llm.Tool {
-	openwrtClient := openwrt.NewClient(
-		cfg.OpenWrt.Host,
-		cfg.OpenWrt.Port,
-		cfg.OpenWrt.Username,
-		cfg.OpenWrt.Password,
-	)
-	openwrt.Register(openwrtClient)
+	tools := []llm.Tool{
+		weather.NewTool(weather.NewClient(cfg.Weather.Latitude, cfg.Weather.Longitude)),
+		speedtest.NewTool(speedtest.NewClient()),
+	}
+	tools = append(tools, openwrt.NewTools()...)
 
-	weatherClient := weather.NewClient(
-		cfg.Weather.Latitude,
-		cfg.Weather.Longitude,
-	)
-	weather.Register(weatherClient)
-
-	speedtestClient := speedtest.NewClient()
-	speedtest.Register(speedtestClient)
-
-	tools := llm.GetTools()
 	slog.Info("native tools registered", "tool_count", len(tools))
 
 	return tools

@@ -7,7 +7,6 @@ type CommandType int
 const (
 	CommandSTTStart CommandType = iota
 	CommandSTTEnd
-	CommandVADStart
 	CommandVADEnd
 	CommandTTSStart
 	CommandTTSEnd

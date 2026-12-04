@@ -1,9 +1,6 @@
 package wyoming
 
-import (
-	"encoding/json"
-	"time"
-)
+import "encoding/json"
 
 type EventType string
 
@@ -12,6 +9,7 @@ const (
 	EventAudioChunk        EventType = "audio-chunk"
 	EventAudioStop         EventType = "audio-stop"
 	EventTranscript        EventType = "transcript"
+	EventError             EventType = "error"
 	EventInfo              EventType = "info"
 	EventVersion           EventType = "version"
 	EventTranscribe        EventType = "transcribe"
@@ -20,9 +18,8 @@ const (
 )
 
 type Event struct {
-	Type          EventType      `json:"type"`
-	Data          map[string]any `json:"data,omitempty"`
-	PayloadLength int            `json:"payload_length,omitempty"`
+	Type EventType      `json:"type"`
+	Data map[string]any `json:"data,omitempty"`
 }
 
 type AudioStartData struct {
@@ -31,43 +28,9 @@ type AudioStartData struct {
 	Channels int `json:"channels"`
 }
 
-type AudioChunkData struct {
-	Timestamp int `json:"timestamp"`
-}
-
-type AudioStopData struct {
-	Timestamp int `json:"timestamp"`
-}
-
 type TranscriptData struct {
 	Text  string `json:"text"`
 	Final bool   `json:"final"`
-}
-
-type TranscribeData struct {
-	Language string      `json:"language,omitempty"`
-	Name     string      `json:"name,omitempty"`
-	Context  interface{} `json:"context,omitempty"`
-}
-
-type SynthesizeData struct {
-	Text  string      `json:"text"`
-	Voice interface{} `json:"voice,omitempty"`
-}
-
-type Transcript struct {
-	Text    string
-	Start   time.Duration
-	End     time.Duration
-	IsFinal bool
-}
-
-func ParseEvent(data []byte) (*Event, error) {
-	var event Event
-	if err := json.Unmarshal(data, &event); err != nil {
-		return nil, err
-	}
-	return &event, nil
 }
 
 func (e *Event) GetAudioStartData() (*AudioStartData, error) {
@@ -105,7 +68,7 @@ func NewAudioStartEvent(rate, width, channels int) *Event {
 	}
 }
 
-func NewAudioChunkEvent(rate, width, channels int, timestamp int, payloadLength int) *Event {
+func NewAudioChunkEvent(rate, width, channels int, timestamp int) *Event {
 	return &Event{
 		Type: EventAudioChunk,
 		Data: map[string]any{
@@ -114,7 +77,6 @@ func NewAudioChunkEvent(rate, width, channels int, timestamp int, payloadLength 
 			"channels":  channels,
 			"timestamp": timestamp,
 		},
-		PayloadLength: payloadLength,
 	}
 }
 
@@ -143,20 +105,4 @@ func NewSynthesizeEvent(text string) *Event {
 			"text": text,
 		},
 	}
-}
-
-func (e *Event) GetSynthesizeData() (*SynthesizeData, error) {
-	dataBytes, err := json.Marshal(e.Data)
-	if err != nil {
-		return nil, err
-	}
-	var synthesizeData SynthesizeData
-	if err := json.Unmarshal(dataBytes, &synthesizeData); err != nil {
-		return nil, err
-	}
-	return &synthesizeData, nil
-}
-
-func (e *Event) ToJSON() ([]byte, error) {
-	return json.Marshal(e)
 }

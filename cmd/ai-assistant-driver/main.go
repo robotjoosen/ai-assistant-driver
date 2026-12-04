@@ -13,9 +13,11 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/agent"
 	"github.com/robotjoosen/ai-assistant-driver/internal/chat"
 	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
+	"github.com/robotjoosen/ai-assistant-driver/internal/http"
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/light"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/memory"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/speaker"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/volume"
 )
@@ -41,65 +43,63 @@ func main() {
 		return
 	}
 
+	shutdownMgr := shutdown.New()
+
+	fail := func(err error) {
+		slog.Error("setup failed", "error", err)
+		shutdownMgr.Cancel()
+		<-shutdownMgr.Done()
+		os.Exit(1)
+	}
+
 	cfg, err := loadConfiguration()
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		return
+		fail(err)
 	}
 
 	mcpConfigs, err := mcp.ParseServers(cfg.MCPServers)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		return
+		fail(err)
 	}
 
 	slog.Info("starting AI Assistant Driver", "address", cfg.ESPHomeAddress)
 
-	shutdownMgr := shutdown.New()
-
 	esphomeClient, err := connectToESPHome(shutdownMgr.Context(), cfg.ESPHomeAddress, cfg.ESPHomeName)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
-	shutdownMgr.Add(func() { esphomeClient.Close() })
+	shutdownMgr.Add(func() {
+		if err := esphomeClient.Close(); err != nil {
+			slog.Warn("closing ESPHome client", "error", err)
+		}
+	})
 
-	sttClient, err := newSTTTranscriber(shutdownMgr.Context(), cfg)
+	sttClient, err := newSTTTranscriber(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
-	shutdownMgr.Add(func() { sttClient.Close() })
+	shutdownMgr.Add(func() {
+		if err := sttClient.Close(); err != nil {
+			slog.Warn("closing speech-to-text client", "error", err)
+		}
+	})
 
 	llmClient, err := newLLMClient(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
-	ttsSynthesizer, err := newTTSSynthesizer(shutdownMgr.Context(), cfg)
+	ttsSynthesizer, err := newTTSSynthesizer(cfg)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
 	historyManager, err := newHistoryManager(cfg, llmClient)
 	if err != nil {
-		slog.Error("setup failed", "error", err)
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(err)
 	}
 
-	httpServer := newHTTPServer(cfg)
+	httpServer := http.NewServer(cfg.Conversational.HTTPHost, cfg.Conversational.HTTPPort)
 
 	inbox := agent.NewChannelInbox(inboxSize)
 
@@ -114,9 +114,7 @@ func main() {
 			AnnounceQueueTimeout: cfg.Agent.SpeakQueueTimeout,
 			ChunkedTTS:           cfg.Conversational.TTSChunked,
 			LightKey:             esphomeClient.LightKey,
-			Conversational: controller.ConversationalConfig{
-				StoragePath: cfg.Conversational.StoragePath,
-			},
+			StoragePath:          cfg.Conversational.StoragePath,
 		},
 		esphomeClient.Events(),
 		esphomeClient.AudioEvents(),
@@ -125,8 +123,6 @@ func main() {
 		esphomeClient.MediaPlayerKey,
 	)
 
-	httpServer.SetController(ctrl)
-
 	nativeTools := newNativeTools(cfg)
 	nativeTools = append(nativeTools, volume.NewTools(ctrl)...)
 	nativeTools = append(nativeTools, light.NewTool(ctrl))
@@ -134,6 +130,8 @@ func main() {
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)
+	voiceTools = append(voiceTools, memory.NewTools(historyManager, "voice")...)
+	sshTools = append(sshTools, memory.NewTools(historyManager, "ssh")...)
 	router := agent.NewRouter()
 	router.Register(agent.ChannelVoice, ctrl)
 	router.SetSpeaker(ctrl)
@@ -162,20 +160,18 @@ func main() {
 	})
 
 	if err := httpServer.Start(); err != nil {
-		slog.Error("setup failed", "error", fmt.Errorf("failed to start HTTP server: %w", err))
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(fmt.Errorf("failed to start HTTP server: %w", err))
 	}
-	shutdownMgr.Add(func() { httpServer.Close() })
+	shutdownMgr.Add(func() {
+		if err := httpServer.Close(); err != nil {
+			slog.Warn("closing HTTP server", "error", err)
+		}
+	})
 
 	slog.Info("HTTP server started", "url", httpServer.URL())
 
 	if err := chatServer.Start(shutdownMgr.Context()); err != nil {
-		slog.Error("setup failed", "error", fmt.Errorf("failed to start chat server: %w", err))
-		shutdownMgr.Cancel()
-		<-shutdownMgr.Done()
-		return
+		fail(fmt.Errorf("failed to start chat server: %w", err))
 	}
 	shutdownMgr.Add(func() {
 		if err := chatServer.Close(); err != nil {

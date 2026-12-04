@@ -98,8 +98,9 @@ func (t *setTool) Parameters() map[string]any {
 }
 
 func (t *setTool) Execute(_ context.Context, args map[string]any) (string, error) {
-	level, hasLevel := args["level"]
-	change, hasChange := args["change"]
+	// A JSON null means the model left the argument out.
+	level, change := args["level"], args["change"]
+	hasLevel, hasChange := level != nil, change != nil
 
 	switch {
 	case hasLevel == hasChange:

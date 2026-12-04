@@ -2,8 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -13,7 +11,7 @@ import (
 )
 
 func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent) {
-	slog.Info("voice assistant event", "phase", event.Phase.String(), "error", event.Error)
+	slog.Info("voice assistant event", "phase", event.Phase.String())
 
 	switch event.Phase {
 	case esphome.VoiceAssistantPhaseListening:
@@ -23,14 +21,6 @@ func (c *Controller) handleVoiceAssistantEvent(event esphome.VoiceAssistantEvent
 			return
 		}
 		c.handleListeningStart()
-	case esphome.VoiceAssistantPhaseIdle:
-		if c.phase == PhaseThinking {
-			slog.Debug("ignoring idle event while a reply is pending", "phase", c.phase.String())
-			return
-		}
-		c.handleIdleOrError()
-	case esphome.VoiceAssistantPhaseError:
-		c.handleIdleOrError()
 	case esphome.VoiceAssistantPhaseStopped:
 		c.handleStopRequest()
 	}
@@ -42,17 +32,9 @@ func (c *Controller) handleStopRequest() {
 	switch c.phase {
 	case PhaseListening:
 		slog.Info("device asked to stop while listening, ending the voice session")
-
-		if err := c.config.STT.Close(); err != nil {
-			slog.Error("failed to close STT connection", "error", err)
-		}
-
-		c.reset()
-		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+		c.abortListening()
 	case PhaseThinking:
 		slog.Debug("ignoring stop request while a reply is pending")
-	default:
-		c.handleIdleOrError()
 	}
 }
 
@@ -70,12 +52,8 @@ func (c *Controller) handleAudioEvent(audio esphome.AudioEvent) {
 	transcriber := c.config.STT
 
 	if err := transcriber.SendAudio(audio.Data); err != nil {
-		slog.Error("failed to send audio to transcriber", "error", err)
-		c.sendError(ErrorEvent{
-			Phase:       PhaseListening,
-			Message:     err.Error(),
-			Recoverable: true,
-		})
+		slog.Error("failed to send audio to transcriber, ending the voice session", "error", err)
+		c.abortListening()
 		return
 	}
 
@@ -98,7 +76,6 @@ func (c *Controller) handleListeningStart() {
 
 	transcriber := c.config.STT
 	transcriber.Reset()
-	transcriber.ResetVAD()
 
 	c.stopPlaybackTimer()
 	c.endChunks()
@@ -110,6 +87,8 @@ func (c *Controller) handleListeningStart() {
 	}
 
 	c.phase = PhaseListening
+	c.stopPhaseTimer()
+	c.phaseTimer = time.NewTimer(c.config.ReplyTimeout)
 	slog.Info("listening phase started")
 
 	c.commands <- esphome.Command{Type: esphome.CommandSTTStart}
@@ -133,14 +112,7 @@ func (c *Controller) handleListeningEnd() {
 	c.sttMs = time.Since(sttStarted)
 	if err != nil {
 		slog.Error("error receiving transcript", "error", err)
-		transcriber.Close()
-		c.sendError(ErrorEvent{
-			Phase:       PhaseListening,
-			Message:     err.Error(),
-			Recoverable: true,
-		})
-		c.reset()
-		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+		c.abortListening()
 		return
 	}
 
@@ -162,8 +134,7 @@ func (c *Controller) handleListeningEnd() {
 
 	if c.transcript == "" {
 		slog.Info("no transcript received, ending the voice session")
-		c.reset()
-		c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+		c.endSession()
 		return
 	}
 
@@ -188,7 +159,7 @@ func (c *Controller) handleThinkingStart() {
 
 	if err := c.config.Inbox.Put(msg); err != nil {
 		slog.Error("failed to queue voice message", "error", err)
-		c.abortThinking(fmt.Errorf("queueing voice message: %w", err))
+		c.endSession()
 
 		return
 	}
@@ -196,7 +167,8 @@ func (c *Controller) handleThinkingStart() {
 	c.inboxPutAt = time.Now()
 	c.phase = PhaseThinking
 	c.pendingID = msg.ID
-	c.thinkingTimer = time.NewTimer(c.config.ReplyTimeout)
+	c.stopPhaseTimer()
+	c.phaseTimer = time.NewTimer(c.config.ReplyTimeout)
 	slog.Info("thinking phase started", "id", msg.ID, "transcript", c.transcript)
 }
 
@@ -209,11 +181,11 @@ func (c *Controller) handleReply(reply agent.Reply) {
 	}
 
 	c.replyReceivedAt = time.Now()
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 
 	if reply.Text == "" {
 		slog.Error("no response from LLM")
-		c.abortThinking(errors.New("no response from LLM"))
+		c.endSession()
 
 		return
 	}
@@ -224,39 +196,31 @@ func (c *Controller) handleReply(reply agent.Reply) {
 	c.handleReplyStart()
 }
 
-func (c *Controller) handleThinkingTimeout() {
-	c.thinkingTimer = nil
+func (c *Controller) handlePhaseTimeout() {
+	c.phaseTimer = nil
 
-	if c.phase != PhaseThinking {
-		return
+	switch c.phase {
+	case PhaseListening:
+		slog.Warn("listening did not end in time, ending the voice session", "timeout", c.config.ReplyTimeout)
+		c.abortListening()
+	case PhaseThinking:
+		slog.Warn("timed out waiting for the agent's reply", "id", c.pendingID)
+		c.endSession()
 	}
-
-	slog.Warn("timed out waiting for the agent's reply", "id", c.pendingID)
-	c.abortThinking(errors.New("timed out waiting for reply"))
 }
 
-func (c *Controller) abortThinking(err error) {
-	c.sendError(ErrorEvent{
-		Phase:       PhaseThinking,
-		Message:     err.Error(),
-		Recoverable: true,
-	})
-	c.reset()
-	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
-}
-
-func (c *Controller) thinkingTimeout() <-chan time.Time {
-	if c.thinkingTimer == nil {
+func (c *Controller) phaseTimeout() <-chan time.Time {
+	if c.phaseTimer == nil {
 		return nil
 	}
 
-	return c.thinkingTimer.C
+	return c.phaseTimer.C
 }
 
-func (c *Controller) stopThinkingTimer() {
-	if c.thinkingTimer != nil {
-		c.thinkingTimer.Stop()
-		c.thinkingTimer = nil
+func (c *Controller) stopPhaseTimer() {
+	if c.phaseTimer != nil {
+		c.phaseTimer.Stop()
+		c.phaseTimer = nil
 	}
 }
 
@@ -273,13 +237,21 @@ func (c *Controller) stopPlaybackTimer() {
 		c.playbackTimer.Stop()
 		c.playbackTimer = nil
 	}
+
+	c.playbackEndsAt = time.Time{}
 }
 
-// armPlaybackTimer starts the fallback that ends playback when the media player never reports
-// idle. It allows for the audio to play, so a long reply is not cut off by the timeout.
 func (c *Controller) armPlaybackTimer(audio time.Duration) {
-	c.stopPlaybackTimer()
-	c.playbackTimer = time.NewTimer(audio + c.config.PlaybackTimeout)
+	start := time.Now()
+	if c.playbackEndsAt.After(start) {
+		start = c.playbackEndsAt
+	}
+	c.playbackEndsAt = start.Add(audio)
+
+	if c.playbackTimer != nil {
+		c.playbackTimer.Stop()
+	}
+	c.playbackTimer = time.NewTimer(time.Until(c.playbackEndsAt) + c.config.PlaybackTimeout)
 }
 
 func (c *Controller) handlePlaybackTimeout() {
@@ -291,23 +263,11 @@ func (c *Controller) handlePlaybackTimeout() {
 
 	slog.Warn("media player did not report idle, ending playback",
 		"timeout", c.config.PlaybackTimeout, "announcement", c.announcing)
-
-	c.ttsCleanup()
-	c.ttsCleanup = nil
-	c.playbackSeen = false
-	c.endChunks()
-
-	if c.announcing {
-		c.announcing = false
-
-		return
-	}
-
-	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+	c.finishPlayback()
 }
 
 func (c *Controller) reset() {
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 	c.stopPlaybackTimer()
 	c.phase = PhaseIdle
 	c.pendingID = ""
@@ -319,17 +279,27 @@ func (c *Controller) reset() {
 	c.replyReceivedAt = time.Time{}
 }
 
+func (c *Controller) abortListening() {
+	if err := c.config.STT.Close(); err != nil {
+		slog.Error("failed to close STT connection", "error", err)
+	}
+
+	c.endSession()
+}
+
+func (c *Controller) endSession() {
+	c.reset()
+	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}
+}
+
 func (c *Controller) handleReplyStart() {
 	if c.phase != PhaseThinking {
 		return
 	}
 
-	c.stopThinkingTimer()
+	c.stopPhaseTimer()
 	c.pendingID = ""
-	c.phase = PhaseReply
 	slog.Info("reply phase started")
-
-	replyPhase := phases.NewReplyPhase(c.config.TTSSynthesizer, c.config.WAVServer, c.commands, c.config.Conversational.StoragePath)
 
 	spoken := c.llmResponse
 	chunks := c.speechChunks(c.llmResponse)
@@ -337,16 +307,11 @@ func (c *Controller) handleReplyStart() {
 		spoken = chunks[0]
 	}
 
-	cleanup, duration, err := replyPhase.RunSpoken(context.Background(), c.llmResponse, spoken)
+	cleanup, duration, err := phases.SpeakReply(context.Background(), c.config.TTSSynthesizer,
+		c.config.WAVServer, c.commands, c.config.StoragePath, c.llmResponse, spoken)
 	if err != nil {
 		slog.Error("reply phase failed", "error", err)
-		c.sendError(ErrorEvent{
-			Phase:       PhaseReply,
-			Message:     err.Error(),
-			Recoverable: false,
-		})
-		c.reset()
-		slog.Info("reply phase completed")
+		c.endSession()
 		return
 	}
 
@@ -370,22 +335,4 @@ func (c *Controller) logVoiceTiming(ttsEndSentAt time.Time) {
 		slog.Int64("tts_ms", ttsEndSentAt.Sub(c.replyReceivedAt).Milliseconds()),
 		slog.Int64("total_ms", ttsEndSentAt.Sub(c.speechEndedAt).Milliseconds()),
 	)
-}
-
-func (c *Controller) handleIdleOrError() {
-	if c.phase == PhaseIdle {
-		return
-	}
-
-	slog.Info("transitioning to idle", "previous_phase", c.phase.String())
-
-	c.reset()
-}
-
-func (c *Controller) sendError(err ErrorEvent) {
-	select {
-	case c.errors <- err:
-	default:
-		slog.Warn("error channel full, dropping error")
-	}
 }
