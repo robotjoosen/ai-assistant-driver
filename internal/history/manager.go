@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +18,29 @@ import (
 
 const bufferSize = 10
 
+const (
+	// MaxFacts bounds the remembered facts, which go into every prompt.
+	MaxFacts = 50
+	// MaxFactLength bounds one fact, in bytes.
+	MaxFactLength = 500
+)
+
+var (
+	ErrFactEmpty    = errors.New("fact is empty")
+	ErrFactTooLong  = fmt.Errorf("fact is longer than %d characters", MaxFactLength)
+	ErrMemoryFull   = fmt.Errorf("memory holds %d facts already; forget one first", MaxFacts)
+	ErrFactNotFound = errors.New("no fact with that id")
+)
+
+// Fact is something the assistant was asked to remember. Unlike the summary it is kept as
+// written until it is forgotten.
+type Fact struct {
+	ID        int       `json:"id"`
+	Text      string    `json:"text"`
+	Origin    string    `json:"origin,omitempty"`
+	Timestamp time.Time `json:"timestamp"`
+}
+
 type Message struct {
 	Transcript string    `json:"transcript"`
 	Response   string    `json:"response"`
@@ -29,6 +53,8 @@ type Storage struct {
 	Summary           string    `json:"summary"`
 	Messages          []Message `json:"messages"`
 	TotalMessageCount int64     `json:"totalMessageCount"`
+	Facts             []Fact    `json:"facts,omitempty"`
+	NextFactID        int       `json:"nextFactId,omitempty"`
 }
 
 type ConversationManager struct {
@@ -37,6 +63,8 @@ type ConversationManager struct {
 	buffer      []Message
 	summary     string
 	totalCount  int64
+	facts       []Fact
+	nextFactID  int
 	storagePath string
 	aiClient    llm.Client
 }
@@ -100,23 +128,74 @@ func (m *ConversationManager) AddMessageFrom(origin, transcript, response string
 	}
 }
 
-func formatTurn(number int, msg Message) string {
-	label := ""
+// Remember stores a fact and returns it with its id.
+func (m *ConversationManager) Remember(origin, text string) (Fact, error) {
+	text = strings.TrimSpace(text)
 	switch {
-	case msg.Origin == "voice":
-		label = "[voice] "
-	case strings.HasPrefix(msg.Origin, "ssh:"):
-		label = "[ssh] "
+	case text == "":
+		return Fact{}, ErrFactEmpty
+	case len(text) > MaxFactLength:
+		return Fact{}, ErrFactTooLong
 	}
 
-	return fmt.Sprintf("%d. %sUser: \"%s\"\n   Assistant: \"%s\"\n\n", number, label, msg.Transcript, msg.Response)
+	m.mu.Lock()
+	if len(m.facts) >= MaxFacts {
+		m.mu.Unlock()
+		return Fact{}, ErrMemoryFull
+	}
+
+	m.nextFactID++
+	fact := Fact{ID: m.nextFactID, Text: text, Origin: origin, Timestamp: time.Now().UTC()}
+	m.facts = append(m.facts, fact)
+	m.mu.Unlock()
+
+	if err := m.save(); err != nil {
+		return Fact{}, fmt.Errorf("saving fact: %w", err)
+	}
+
+	return fact, nil
+}
+
+// Forget removes the fact with the given id and returns it.
+func (m *ConversationManager) Forget(id int) (Fact, error) {
+	m.mu.Lock()
+	index := slices.IndexFunc(m.facts, func(f Fact) bool { return f.ID == id })
+	if index < 0 {
+		m.mu.Unlock()
+		return Fact{}, ErrFactNotFound
+	}
+
+	fact := m.facts[index]
+	m.facts = slices.Delete(m.facts, index, index+1)
+	m.mu.Unlock()
+
+	if err := m.save(); err != nil {
+		return Fact{}, fmt.Errorf("saving after forgetting: %w", err)
+	}
+
+	return fact, nil
+}
+
+func originLabel(origin string) string {
+	switch {
+	case origin == "voice":
+		return "[voice] "
+	case strings.HasPrefix(origin, "ssh"):
+		return "[ssh] "
+	}
+
+	return ""
+}
+
+func formatTurn(number int, msg Message) string {
+	return fmt.Sprintf("%d. %sUser: \"%s\"\n   Assistant: \"%s\"\n\n", number, originLabel(msg.Origin), msg.Transcript, msg.Response)
 }
 
 func (m *ConversationManager) GetContext(transcript string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	if m.summary == "" && len(m.buffer) == 0 {
+	if m.summary == "" && len(m.buffer) == 0 && len(m.facts) == 0 {
 		return ""
 	}
 
@@ -126,6 +205,14 @@ func (m *ConversationManager) GetContext(transcript string) string {
 	}
 
 	context := "## Conversation Context\n\n"
+
+	if len(m.facts) > 0 {
+		context += "Remembered facts (kept until forgotten; pass the id to forget to remove one):\n"
+		for _, fact := range m.facts {
+			context += fmt.Sprintf("- #%d %s%s\n", fact.ID, originLabel(fact.Origin), fact.Text)
+		}
+		context += "\n"
+	}
 
 	if m.summary != "" {
 		context += "Previous summary:\n" + m.summary + "\n\n"
@@ -183,6 +270,8 @@ func (m *ConversationManager) save() error {
 		Summary:           m.summary,
 		Messages:          slices.Clone(m.buffer),
 		TotalMessageCount: m.totalCount,
+		Facts:             slices.Clone(m.facts),
+		NextFactID:        m.nextFactID,
 	}
 	m.mu.RUnlock()
 
@@ -223,6 +312,8 @@ func (m *ConversationManager) load() error {
 
 	m.summary = storage.Summary
 	m.totalCount = storage.TotalMessageCount
+	m.facts = storage.Facts
+	m.nextFactID = storage.NextFactID
 
 	startIdx := 0
 	if len(storage.Messages) > bufferSize {

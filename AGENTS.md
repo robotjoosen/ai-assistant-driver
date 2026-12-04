@@ -377,6 +377,12 @@ Tool availability per channel:
   ARP table, interfaces, traffic, Wi-Fi and DHCP leases, not the router's. Reverse lookups of
   neighbour names stop after 2 s each. The speedtest downloads up to 25 MB from
   speed.cloudflare.com and stops after 10 s, timing from the response headers.
+- `remember` and `forget` (both channels) keep facts across conversations. The rolling summary is
+  rewritten every 10 turns and loses older facts; a remembered fact stays as written until
+  forgotten. Facts are stored in `conversation_history.json` under `HISTORY_STORAGE_PATH` and
+  listed with their id and channel (`#3 [voice] ...`) in every prompt, so they cost prompt
+  length: at most 50 facts of 500 characters each. Anything the microphone hears can add a fact,
+  and an SSH session sees it labelled `[voice]`.
 - When an MCP tool has the same name as a tool registered earlier, the first one wins and a warning
   is logged. Native tools are registered first.
   `set_volume` takes `level` (0 to 100) or `change` (`up` or `down`, one 5% step on the sample

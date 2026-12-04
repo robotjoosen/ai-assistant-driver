@@ -2,6 +2,8 @@ package history
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -459,5 +461,76 @@ func TestConversationManager_HistoryIsPrivate(t *testing.T) {
 				t.Errorf("mode = %o, want %o", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestConversationManager_RememberAndForget(t *testing.T) {
+	tempDir := t.TempDir()
+
+	mgr, err := NewConversationManager(tempDir, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	first, err := mgr.Remember("voice", "  The user's name is Roald.  ")
+	if err != nil {
+		t.Fatalf("Remember() error = %v", err)
+	}
+	second, err := mgr.Remember("ssh", "The user prefers Celsius.")
+	if err != nil {
+		t.Fatalf("Remember() error = %v", err)
+	}
+	if first.ID != 1 || second.ID != 2 || first.Text != "The user's name is Roald." {
+		t.Fatalf("got facts %+v and %+v", first, second)
+	}
+
+	ctx := mgr.GetContext("Who am I?")
+	for _, want := range []string{"#1 [voice] The user's name is Roald.", "#2 [ssh] The user prefers Celsius."} {
+		if !strings.Contains(ctx, want) {
+			t.Errorf("context lacks %q:\n%s", want, ctx)
+		}
+	}
+
+	if _, err := mgr.Forget(1); err != nil {
+		t.Fatalf("Forget() error = %v", err)
+	}
+	if _, err := mgr.Forget(1); !errors.Is(err, ErrFactNotFound) {
+		t.Errorf("second Forget() error = %v, want ErrFactNotFound", err)
+	}
+
+	reloaded, err := NewConversationManager(tempDir, nil)
+	if err != nil {
+		t.Fatalf("reload error: %v", err)
+	}
+	if len(reloaded.facts) != 1 || reloaded.facts[0].ID != 2 {
+		t.Errorf("reloaded facts = %+v, want only #2", reloaded.facts)
+	}
+
+	third, err := reloaded.Remember("ssh", "Another fact.")
+	if err != nil || third.ID != 3 {
+		t.Errorf("Remember() after reload = %+v, %v; want id 3 (ids are not reused)", third, err)
+	}
+}
+
+func TestConversationManager_RememberRejects(t *testing.T) {
+	mgr, err := NewConversationManager(t.TempDir(), nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if _, err := mgr.Remember("ssh", "   "); !errors.Is(err, ErrFactEmpty) {
+		t.Errorf("empty fact error = %v, want ErrFactEmpty", err)
+	}
+	if _, err := mgr.Remember("ssh", strings.Repeat("a", MaxFactLength+1)); !errors.Is(err, ErrFactTooLong) {
+		t.Errorf("long fact error = %v, want ErrFactTooLong", err)
+	}
+
+	for i := range MaxFacts {
+		if _, err := mgr.Remember("ssh", fmt.Sprintf("fact %d", i)); err != nil {
+			t.Fatalf("Remember(%d) error = %v", i, err)
+		}
+	}
+	if _, err := mgr.Remember("ssh", "one too many"); !errors.Is(err, ErrMemoryFull) {
+		t.Errorf("full memory error = %v, want ErrMemoryFull", err)
 	}
 }

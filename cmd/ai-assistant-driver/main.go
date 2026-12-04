@@ -17,6 +17,7 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/shutdown"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/light"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/mcp"
+	"github.com/robotjoosen/ai-assistant-driver/internal/tools/memory"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/speaker"
 	"github.com/robotjoosen/ai-assistant-driver/internal/tools/volume"
 )
@@ -129,6 +130,8 @@ func main() {
 	mcpServers, closeMCP := mcp.Connect(shutdownMgr.Context(), mcpConfigs)
 	shutdownMgr.Add(closeMCP)
 	voiceTools, sshTools := splitMCPTools(nativeTools, mcpServers)
+	voiceTools = append(voiceTools, memory.NewTools(historyManager, "voice")...)
+	sshTools = append(sshTools, memory.NewTools(historyManager, "ssh")...)
 	router := agent.NewRouter()
 	router.Register(agent.ChannelVoice, ctrl)
 	router.SetSpeaker(ctrl)
