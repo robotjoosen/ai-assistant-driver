@@ -9,7 +9,6 @@ import (
 
 const runMainEnv = "AI_ASSISTANT_DRIVER_RUN_MAIN"
 
-// TestMain lets a test run the daemon's main in a child process, so its exit status can be read.
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnv) == "1" {
 		main()

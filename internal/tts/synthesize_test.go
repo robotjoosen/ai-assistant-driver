@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// silentPiper accepts one connection, reads what the client sends and never answers.
 func silentPiper(t *testing.T) (host string, port int) {
 	t.Helper()
 

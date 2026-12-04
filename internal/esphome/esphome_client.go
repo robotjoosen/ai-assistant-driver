@@ -76,7 +76,7 @@ type ESPHomeClient struct {
 	closed       bool
 	wg           sync.WaitGroup
 	msgChan      chan proto.Message
-	stopChan     chan struct{}
+	connClosed   chan struct{}
 	disconnected chan struct{}
 	readDone     chan struct{}
 	conn         net.Conn
@@ -92,7 +92,7 @@ func NewESPHomeClient(address string) *ESPHomeClient {
 		// Sized for the entity list the device sends right after connecting, before the handler
 		// catches up; at 10 the daemon dropped about 5 entity messages on every connect.
 		msgChan:      make(chan proto.Message, 256),
-		stopChan:     make(chan struct{}),
+		connClosed:   make(chan struct{}),
 		disconnected: make(chan struct{}, 1),
 		readDone:     make(chan struct{}),
 		pendingReqs:  make(map[uint64]*pendingRequest),
@@ -151,7 +151,7 @@ func (c *ESPHomeClient) readLoop(reader *bufio.Reader) {
 
 	for {
 		select {
-		case <-c.stopChan:
+		case <-c.connClosed:
 			return
 		default:
 			msg, err := c.readRawMessage(reader)
@@ -329,7 +329,7 @@ func (c *ESPHomeClient) routeMessage(msg proto.Message) {
 
 	select {
 	case c.msgChan <- msg:
-	case <-c.stopChan:
+	case <-c.connClosed:
 	default:
 		slog.Warn("message channel full, dropping")
 	}
@@ -403,9 +403,7 @@ func (c *ESPHomeClient) sendAndWaitForResponse(msg proto.Message, responseTypeID
 		return resp, nil
 	case <-c.readDone:
 		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
-	case <-c.stopChan:
-		// This connection was closed; ErrClientClosed is reserved for the whole Client, which
-		// stops reconnecting.
+	case <-c.connClosed:
 		return nil, fmt.Errorf("waiting for %s: %w", proto.MessageName(msg), ErrConnectionLost)
 	case <-time.After(10 * time.Second):
 		slog.Error("timeout waiting for response", "type", proto.MessageName(msg), "responseTypeID", responseTypeID)
@@ -522,11 +520,8 @@ func (c *ESPHomeClient) Close() error {
 
 	c.closed = true
 
-	// Waiters in sendAndWaitForResponse watch stopChan; closing their response channels here
-	// could race a send from readLoop.
-	close(c.stopChan)
+	close(c.connClosed)
 
-	// conn stays set: senders read it without the lock, and a closed conn fails their writes.
 	if c.conn != nil {
 		if err := c.conn.Close(); err != nil {
 			slog.Debug("closing ESPHome connection", "error", err)
@@ -540,7 +535,6 @@ func (c *ESPHomeClient) Close() error {
 	return nil
 }
 
-// closeConn closes a connection that failed to set up; the setup error is what gets returned.
 func closeConn(conn net.Conn) {
 	if err := conn.Close(); err != nil {
 		slog.Debug("closing failed connection", "error", err)

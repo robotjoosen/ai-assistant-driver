@@ -44,7 +44,6 @@ func main() {
 
 	shutdownMgr := shutdown.New()
 
-	// fail stops the daemon with a non-zero status, so a service manager restarts it.
 	fail := func(err error) {
 		slog.Error("setup failed", "error", err)
 		shutdownMgr.Cancel()

@@ -9,7 +9,6 @@ import (
 func TestEncodeWAV_GoldenBytes(t *testing.T) {
 	pcm := []byte{0x01, 0x02, 0x03, 0x04}
 
-	// Piper's own format: 22050 Hz, 16-bit mono, written as synthesized.
 	want := []byte{
 		'R', 'I', 'F', 'F', 40, 0, 0, 0, 'W', 'A', 'V', 'E',
 		'f', 'm', 't', ' ', 16, 0, 0, 0,

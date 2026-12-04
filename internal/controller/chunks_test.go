@@ -347,7 +347,6 @@ func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
 		margin     = 50 * time.Millisecond
 	)
 
-	// 22050 samples a second, 2 bytes each.
 	audio := tts.Audio{PCM: make([]byte, 22050*2*3/10), SampleRate: 22050, BitDepth: 16, Channels: 1}
 	reply := longReply + " The day after that the sun returns and the wind turns round to the south east."
 
@@ -376,7 +375,6 @@ func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
 		t.Fatalf("%d chunks queued, want 2", got)
 	}
 
-	// Three pieces of audio play back to back, so the timeout may not fire before all three end.
 	earliest := started.Add(3*chunkAudio + margin)
 	select {
 	case <-c.playbackTimer.C:
@@ -389,8 +387,6 @@ func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
 	}
 }
 
-// cancellingSynthesizer cancels the chunk context during its first synthesis, the way
-// endChunks does when the session ends while a chunk is being synthesized.
 type cancellingSynthesizer struct {
 	cancel func()
 	calls  atomic.Int32

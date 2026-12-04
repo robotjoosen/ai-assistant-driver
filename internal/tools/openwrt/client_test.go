@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// ipAddrSample is the shape of `ip -j addr show` on a Raspberry Pi: a loopback, a wired link
-// with an IPv4 and an IPv6 address, and a wireless link that is down.
 const ipAddrSample = `[
  {"ifindex":1,"ifname":"lo","flags":["LOOPBACK","UP","LOWER_UP"],"mtu":65536,"qdisc":"noqueue",
   "operstate":"UNKNOWN","group":"default","txqlen":1000,"link_type":"loopback",
@@ -34,7 +32,6 @@ const ipAddrSample = `[
 func TestParseARP(t *testing.T) {
 	const header = "IP address       HW type     Flags       HW address            Mask     Device\n"
 
-	// The fake resolver knows one name, so the test never queries real DNS.
 	lookup := func(_ context.Context, ip string) ([]string, error) {
 		if ip == "192.0.2.9" {
 			return []string{"speaker.lan."}, nil

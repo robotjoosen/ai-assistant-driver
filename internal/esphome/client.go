@@ -41,8 +41,8 @@ const discoveredMaxDelay = 30 * time.Second
 type VoiceAssistantPhase int
 
 const (
-	// Starts at 1 so a zero-value event is never mistaken for a start request.
-	VoiceAssistantPhaseListening VoiceAssistantPhase = iota + 1
+	VoiceAssistantPhaseUnknown VoiceAssistantPhase = iota
+	VoiceAssistantPhaseListening
 	// VoiceAssistantPhaseStopped is the device asking to stop the run.
 	VoiceAssistantPhaseStopped
 )
@@ -207,7 +207,6 @@ func (c *Client) Connect(ctx context.Context) error {
 	c.connected = true
 
 	go c.handleMessages(esphomeClient)
-	// One reader for all connections: two would race and could send commands out of order.
 	c.commandsOnce.Do(func() { go c.handleCommands() })
 
 	return nil
@@ -302,7 +301,6 @@ func (c *Client) connectionLost() <-chan struct{} {
 	return c.esphomeClient.ConnectionLost()
 }
 
-// dropConnection closes the current connection, which also ends its handleMessages goroutine.
 func (c *Client) dropConnection() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -318,7 +316,6 @@ func (c *Client) dropConnection() {
 	c.esphomeClient = nil
 }
 
-// handleMessages handles the messages of one connection until it is closed.
 func (c *Client) handleMessages(ec *ESPHomeClient) {
 	for {
 		select {
@@ -379,7 +376,6 @@ func (c *Client) handleVoiceAssistantAudio(audio *api.VoiceAssistantAudio) {
 func (c *Client) handleBinarySensorState(state *api.BinarySensorStateResponse) {
 	slog.Debug("binary sensor state", "key", state.Key, "state", state.State, "missing", state.MissingState)
 
-	// Locked because the handler of a dropped connection can still be draining its messages.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -456,7 +452,6 @@ func (c *Client) handleMediaPlayerState(state *api.MediaPlayerStateResponse) {
 	}
 }
 
-// handleVoiceAssistantRequest answers on ec, the connection the request came in on.
 func (c *Client) handleVoiceAssistantRequest(ec *ESPHomeClient, req *api.VoiceAssistantRequest) {
 	if req.Start {
 		slog.Info("voice assistant start request received", "conversation_id", req.ConversationId)
@@ -858,8 +853,6 @@ func (c *Client) Close() error {
 		}
 	}
 
-	// The event and audio channels stay open: a handler draining a dropped connection may still
-	// send on them, and readers stop on their own context.
 	c.connected = false
 	slog.Info("disconnected from ESPHome device")
 	return nil

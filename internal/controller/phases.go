@@ -87,8 +87,6 @@ func (c *Controller) handleListeningStart() {
 	}
 
 	c.phase = PhaseListening
-	// Without this bound a device that drops off mid-utterance would leave the phase stuck,
-	// and every later wake word would be ignored.
 	c.stopPhaseTimer()
 	c.phaseTimer = time.NewTimer(c.config.ReplyTimeout)
 	slog.Info("listening phase started")
@@ -243,9 +241,6 @@ func (c *Controller) stopPlaybackTimer() {
 	c.playbackEndsAt = time.Time{}
 }
 
-// armPlaybackTimer starts the fallback that ends playback when the media player never reports
-// idle. Audio is queued behind what is already playing, so the timer allows for all of it and a
-// long chunked reply is not cut off mid-speech.
 func (c *Controller) armPlaybackTimer(audio time.Duration) {
 	start := time.Now()
 	if c.playbackEndsAt.After(start) {
@@ -284,7 +279,6 @@ func (c *Controller) reset() {
 	c.replyReceivedAt = time.Time{}
 }
 
-// abortListening closes the speech-to-text stream and ends the session.
 func (c *Controller) abortListening() {
 	if err := c.config.STT.Close(); err != nil {
 		slog.Error("failed to close STT connection", "error", err)
@@ -293,7 +287,6 @@ func (c *Controller) abortListening() {
 	c.endSession()
 }
 
-// endSession returns to idle and tells the device the run is over.
 func (c *Controller) endSession() {
 	c.reset()
 	c.commands <- esphome.Command{Type: esphome.CommandVoiceAssistantEnd}

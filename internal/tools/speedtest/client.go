@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	// A 25 MB file: large enough that the transfer, not the connection setup, dominates.
-	defaultDownloadURL = "https://speed.cloudflare.com/__down?bytes=25000000"
-	defaultLatencyURL  = "https://speed.cloudflare.com/__down?bytes=0"
-	// The download stops after this long, so a slow link reports a speed instead of a timeout.
+	defaultDownloadURL    = "https://speed.cloudflare.com/__down?bytes=25000000"
+	defaultLatencyURL     = "https://speed.cloudflare.com/__down?bytes=0"
 	defaultDownloadBudget = 10 * time.Second
 )
 
@@ -66,8 +64,6 @@ func (c *Client) GetSpeedtest(ctx context.Context) (*SpeedtestResult, error) {
 	}, nil
 }
 
-// measureLatency times a tiny request from the moment it has a connection to the response
-// headers, so DNS, TCP and TLS setup do not count.
 func (c *Client) measureLatency(ctx context.Context) (int, error) {
 	var connected time.Time
 
@@ -89,8 +85,6 @@ func (c *Client) measureLatency(ctx context.Context) (int, error) {
 	return int(time.Since(connected).Milliseconds()), nil
 }
 
-// measureDownloadSpeed counts the body bytes that arrive after the response headers, for up to
-// downloadBudget, and returns megabits per second.
 func (c *Client) measureDownloadSpeed(ctx context.Context) (float64, error) {
 	downloadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

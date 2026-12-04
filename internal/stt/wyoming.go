@@ -79,9 +79,7 @@ func (t *STTTranscriber) connect() error {
 	return nil
 }
 
-// drop discards a failed connection and the stream state that belonged to it, so the next send
-// reconnects and starts a new stream with transcribe and audio-start. Callers hold t.mu.
-func (t *STTTranscriber) drop() {
+func (t *STTTranscriber) dropLocked() {
 	if t.client != nil {
 		if err := t.client.Close(); err != nil {
 			slog.Debug("closing dropped STT connection", "error", err)
@@ -111,7 +109,7 @@ func (t *STTTranscriber) SendAudio(audioData []byte) error {
 		slog.Debug("sending transcribe event to STT", "language", t.language)
 		event := wyoming.NewTranscribeEvent(t.language)
 		if err := t.client.WriteEvent(event, nil); err != nil {
-			t.drop()
+			t.dropLocked()
 			return fmt.Errorf("failed to send transcribe: %w", err)
 		}
 		t.transcribeSent = true
@@ -122,7 +120,7 @@ func (t *STTTranscriber) SendAudio(audioData []byte) error {
 		slog.Debug("sending audio-start to STT", "rate", AudioSampleRate, "width", AudioBitDepth, "channels", AudioChannels)
 		event := wyoming.NewAudioStartEvent(AudioSampleRate, AudioBitDepth, AudioChannels)
 		if err := t.client.WriteEvent(event, nil); err != nil {
-			t.drop()
+			t.dropLocked()
 			return fmt.Errorf("failed to send audio-start: %w", err)
 		}
 		t.audioSent = true
@@ -132,7 +130,7 @@ func (t *STTTranscriber) SendAudio(audioData []byte) error {
 	slog.Debug("sending audio-chunk to STT", "size", len(audioData))
 	event := wyoming.NewAudioChunkEvent(AudioSampleRate, AudioBitDepth, AudioChannels, 0)
 	if err := t.client.WriteEvent(event, audioData); err != nil {
-		t.drop()
+		t.dropLocked()
 		return fmt.Errorf("failed to send audio-chunk: %w", err)
 	}
 
@@ -173,14 +171,14 @@ func (t *STTTranscriber) Recv() (*Transcript, error) {
 		event, _, err := t.client.ReadEventWithTimeout(time.Until(deadline))
 		if err != nil {
 			t.mu.Lock()
-			t.drop()
+			t.dropLocked()
 			t.mu.Unlock()
 			return nil, fmt.Errorf("failed to read event: %w", err)
 		}
 
 		if event.Type == wyoming.EventError {
 			t.mu.Lock()
-			t.drop()
+			t.dropLocked()
 			t.mu.Unlock()
 			return nil, fmt.Errorf("STT service reported an error: %v", event.Data["text"])
 		}
@@ -259,7 +257,7 @@ func (t *STTTranscriber) Reset() {
 	defer t.mu.Unlock()
 
 	t.closed = false
-	t.drop()
+	t.dropLocked()
 	if t.vadDetector != nil {
 		t.vadDetector.Reset()
 	}

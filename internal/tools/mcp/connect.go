@@ -52,8 +52,6 @@ func Connect(ctx context.Context, cfgs []ServerConfig) (servers []Server, closeA
 	return servers, closeAll
 }
 
-// connection is one server's session, shared by all of its tools. When the server goes away
-// the next call replaces the session, so a crashed stdio server is started again.
 type connection struct {
 	config ServerConfig
 	dial   func(ctx context.Context) (*sdk.ClientSession, error)
@@ -69,9 +67,6 @@ func (c *connection) current() *sdk.ClientSession {
 	return c.session
 }
 
-// reconnect closes stale and dials a new session. Closing ends an HTTP session and stops a stdio
-// server that is still running; the SDK has already reaped one that exited. When
-// another tool of the same server already replaced stale, it returns that session instead.
 func (c *connection) reconnect(ctx context.Context, stale *sdk.ClientSession) (*sdk.ClientSession, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

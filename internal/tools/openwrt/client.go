@@ -14,10 +14,8 @@ import (
 	"time"
 )
 
-// hostnameLookupTimeout bounds each reverse lookup, so an unreachable resolver cannot stall the tool.
 const hostnameLookupTimeout = 2 * time.Second
 
-// lookupAddrFunc returns the names for an IP address, like net.Resolver.LookupAddr.
 type lookupAddrFunc func(ctx context.Context, ip string) ([]string, error)
 
 func lookupHostname(ctx context.Context, ip string) ([]string, error) {
@@ -85,7 +83,6 @@ type DHCPLease struct {
 	Expires  string `json:"expires"`
 }
 
-// connectedClients lists the neighbours in this host's ARP table.
 func connectedClients(ctx context.Context) ([]Device, error) {
 	arpFile, err := os.Open("/proc/net/arp")
 	if err != nil {
@@ -134,7 +131,6 @@ func parseARP(ctx context.Context, r io.Reader, lookup lookupAddrFunc) ([]Device
 	return devices, nil
 }
 
-// networkStatus reports this host's interfaces, traffic, WiFi and DHCP leases.
 func networkStatus(ctx context.Context) *NetworkStatus {
 	return &NetworkStatus{
 		Interfaces: localInterfaces(ctx),

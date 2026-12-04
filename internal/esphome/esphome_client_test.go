@@ -12,7 +12,6 @@ import (
 	"github.com/mycontroller-org/esphome_api/pkg/connection"
 )
 
-// stalledConn is a connection whose peer stopped reading: every write hits the deadline.
 type stalledConn struct {
 	net.Conn
 }

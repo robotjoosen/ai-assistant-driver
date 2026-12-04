@@ -40,7 +40,6 @@ func TestMeasureDownloadSpeed_ExcludesHeaderDelay(t *testing.T) {
 		t.Fatalf("measureDownloadSpeed() error = %v", err)
 	}
 
-	// Counting the header delay would cap the speed at the body size over that delay.
 	withDelayMbps := float64(testBodySize*8) / headerDelay.Seconds() / 1e6
 	if speed <= 2*withDelayMbps {
 		t.Errorf("speed = %.1f Mbps, want above %.1f Mbps (twice the speed if the header delay counted)",

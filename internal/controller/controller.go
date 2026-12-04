@@ -98,11 +98,9 @@ type Controller struct {
 	muted        bool
 	playerKnown  bool
 
-	pendingID string
-	// phaseTimer bounds the listening and thinking phases.
-	phaseTimer    *time.Timer
-	playbackTimer *time.Timer
-	// playbackEndsAt is when the audio handed to the device so far ends, if it plays without gaps.
+	pendingID      string
+	phaseTimer     *time.Timer
+	playbackTimer  *time.Timer
 	playbackEndsAt time.Time
 
 	chunkCancel          context.CancelFunc

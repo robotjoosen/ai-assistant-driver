@@ -63,7 +63,6 @@ func SaveWAVFile(pcmData []byte, sampleRate, bitDepth, channels int, directory s
 		return "", fmt.Errorf("failed to create temp file: %w", err)
 	}
 	defer func() {
-		// Closed explicitly below on success; this covers the early returns.
 		if err := tmpFile.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 			slog.Debug("closing WAV temp file", "error", err)
 		}

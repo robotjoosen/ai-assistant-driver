@@ -21,7 +21,6 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 		{"data_only", NewTranscribeEvent("en"), nil},
 		{"payload_only", &Event{Type: EventAudioChunk}, []byte("pcm")},
 		{"newline_in_data", NewSynthesizeEvent("one\ntwo"), nil},
-		// Larger than the reader's buffer, so the payload is read across several fills.
 		{"payload_over_buffer_size", NewAudioChunkEvent(22050, 2, 1, 0),
 			bytes.Repeat([]byte{1, 2}, maxHeaderLine)},
 	}
@@ -35,8 +34,6 @@ func TestClient_WriteEventReadEventRoundTrip(t *testing.T) {
 			writer := newClient(writerConn)
 			reader := newClient(readerConn)
 
-			// A second event right behind the first proves the reader takes exactly the
-			// announced data and payload bytes and no more.
 			follow := NewAudioStopEvent(9)
 			written := make(chan error, 1)
 			go func() {
@@ -96,7 +93,6 @@ func TestClient_RejectsOversizedInput(t *testing.T) {
 				t.Errorf("ReadEvent() error = %v, want one mentioning %q", err, tt.wantErr)
 			}
 
-			// The reader stops early, so the rest of an oversized write fails on the closed pipe.
 			if err := peer.Close(); err != nil {
 				t.Errorf("closing peer: %v", err)
 			}

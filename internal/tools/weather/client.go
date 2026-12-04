@@ -16,7 +16,6 @@ const (
 )
 
 type Client struct {
-	// mu guards latitude and longitude, which the first successful detection fills in.
 	mu          sync.Mutex
 	latitude    float64
 	longitude   float64
@@ -93,8 +92,6 @@ func (c *Client) GetWeather(ctx context.Context) (*WeatherData, error) {
 	return c.fetchWeather(ctx, lat, lon)
 }
 
-// location returns the configured coordinates, or detects them from the public IP address.
-// Only a successful detection is kept, so a failure at boot is retried on the next call.
 func (c *Client) location(ctx context.Context) (float64, float64, error) {
 	c.mu.Lock()
 	lat, lon := c.latitude, c.longitude
@@ -104,7 +101,6 @@ func (c *Client) location(ctx context.Context) (float64, float64, error) {
 		return lat, lon, nil
 	}
 
-	// Detected without the lock so a parallel call is not held past its own context.
 	lat, lon, err := c.detectLocation(ctx)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to detect location; set WEATHER_LATITUDE and WEATHER_LONGITUDE: %w", err)
@@ -239,7 +235,6 @@ func (c *Client) fetchWeather(ctx context.Context, lat, lon float64) (*WeatherDa
 		},
 	}
 
-	// The series are parallel arrays; a short one must not index out of range.
 	hours := min(24, len(raw.Hourly.Time), len(raw.Hourly.Temperature), len(raw.Hourly.WeatherCode),
 		len(raw.Hourly.PrecipitationProbability))
 	for i := range hours {

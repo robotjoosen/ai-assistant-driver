@@ -98,8 +98,6 @@ class MediaPlayerEntityState:
 
 
 class FakeClient:
-    """Stands in for aioesphomeapi.APIClient; `state` is what the device reports, or None."""
-
     def __init__(self, state):
         self.state, self.commands, self.disconnected = state, [], False
 

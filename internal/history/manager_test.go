@@ -243,7 +243,6 @@ func TestConversationManager_SummarizationTrigger(t *testing.T) {
 	waitFor(t, 5*time.Second, func() bool { return summaryOf(mgr) == "This is a summary." })
 }
 
-// waitFor polls condition until it holds, failing the test when timeout passes first.
 func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 	t.Helper()
 
@@ -264,7 +263,6 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 	tempDir := t.TempDir()
 
-	// A failed call that still returns text: the text must not become the summary.
 	mockClient := &mockLLMClient{
 		response: "leaked partial summary",
 		err:      assertAnError(),
@@ -275,7 +273,6 @@ func TestConversationManager_SummarizationSkipOnError(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Below the summary trigger, so the only summarize call is the synchronous one below.
 	for i := 0; i < 9; i++ {
 		mgr.AddMessageFrom("", "Message", "Response")
 	}
@@ -296,7 +293,6 @@ func (e *customError) Error() string {
 	return "mock error"
 }
 
-// summaryOf reads the summary under the lock, because summarize writes it from a goroutine.
 func summaryOf(mgr *ConversationManager) string {
 	mgr.mu.RLock()
 	defer mgr.mu.RUnlock()

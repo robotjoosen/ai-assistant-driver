@@ -170,16 +170,6 @@ MIN_REPLY_SECONDS = 0.3
 
 
 def match_audio(asked: list[dict], segments: list[dict]) -> list[dict]:
-    """Find, for each question, the segment where it was spoken and the segments holding the reply.
-
-    `asked` gives, per question, when the wake phrase (`wake_s`) and the question (`question_s`)
-    started, in seconds from the start of the recording. The question is the last segment that
-    starts by then: the question itself, or the wake phrase when the two ran together in one
-    segment. The reply is every sound of at least 0.3 s after it and before the next wake phrase; a
-    long chunked reply can show up as several, and `replies` lists all of them. Pairing by time, not
-    by words, keeps a misheard question, or a reply that sounds like the wake phrase ("Okay, nine
-    degrees"), from shifting the pairing.
-    """
     results = []
     for n, turn in enumerate(asked):
         found = {"question": None, "reply": None, "replies": []}
@@ -224,11 +214,6 @@ def set_mac_volume(level: int) -> None:
 
 
 def set_device_volume(address: str, level: float, restoring: bool = False) -> float | None:
-    """Set the speaker volume over the ESPHome API; returns the previous level.
-
-    Unless `restoring`, raises RuntimeError without changing anything when the device does not
-    report its current volume, because that volume could not be put back after the run.
-    """
     import asyncio
 
     import aioesphomeapi
@@ -259,7 +244,6 @@ def set_device_volume(address: str, level: float, restoring: bool = False) -> fl
 
 
 def device_address(flag: str | None, settings: dict) -> str:
-    """The device's host:port for --device-volume: the --device flag, else ESP_HOME_ADDRESS."""
     address = flag or settings.get("ESP_HOME_ADDRESS")
     if not address:
         raise SystemExit(

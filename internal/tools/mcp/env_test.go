@@ -92,7 +92,6 @@ func TestHelperServer(t *testing.T) {
 	}
 }
 
-// connectHelper starts the helper as a stdio server and returns its tools by name.
 func connectHelper(t *testing.T) map[string]llm.Tool {
 	t.Helper()
 
@@ -151,12 +150,10 @@ func TestTool_ReconnectsAfterStdioServerDies(t *testing.T) {
 	if err := syscall.Kill(oldPID, syscall.SIGKILL); err != nil {
 		t.Fatalf("killing helper server: %v", err)
 	}
-	// Wait until the client has seen the exit, so the calls below are refused before sending.
 	if err := tools["helper_pid"].(*tool).conn.current().Wait(); err != nil {
 		t.Logf("old session ended: %v", err)
 	}
 
-	// Two calls at once must share one new process.
 	results := make(chan string, 2)
 	var wg sync.WaitGroup
 	for range 2 {
@@ -181,7 +178,6 @@ func TestTool_ReconnectsAfterStdioServerDies(t *testing.T) {
 		t.Errorf("pids after the crash = %s and %s, want one new process (old was %d)", first, second, oldPID)
 	}
 
-	// The old process must be gone, not left behind as a zombie.
 	if err := syscall.Kill(oldPID, 0); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("old server process %d still exists (signal 0: %v), want its session closed", oldPID, err)
 	}

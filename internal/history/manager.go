@@ -32,8 +32,6 @@ type Storage struct {
 }
 
 type ConversationManager struct {
-	// saveMu makes saves take turns: they share one temp file, and a later save must not
-	// write an older snapshot over a newer one.
 	saveMu      sync.Mutex
 	mu          sync.RWMutex
 	buffer      []Message

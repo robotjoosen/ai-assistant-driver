@@ -212,9 +212,6 @@ func (c *OllamaClient) doChat(ctx context.Context, chatReq *api.ChatRequest) (*a
 	return &chatResp, nil
 }
 
-// convertTools passes each tool's JSON schema through a JSON round trip, so nested properties,
-// items, anyOf and type lists reach the model as the tool declared them. A tool whose schema the
-// Ollama types cannot hold is left out, so one odd MCP tool does not break every request.
 func convertTools(tools []llm.Tool) api.Tools {
 	if len(tools) == 0 {
 		return nil

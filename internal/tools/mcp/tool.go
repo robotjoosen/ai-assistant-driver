@@ -36,15 +36,12 @@ func (t *tool) Execute(ctx context.Context, args map[string]any) (string, error)
 	switch {
 	case ctx.Err() != nil:
 	case closedBeforeCall(err):
-		// The call never reached the server, so retrying cannot run the tool twice.
 		slog.Warn("MCP server connection lost, reconnecting", "server", t.conn.config.Name)
 
 		if session, err = t.conn.reconnect(ctx, session); err == nil {
 			result, err = session.CallTool(ctx, params)
 		}
 	case errors.Is(err, io.EOF):
-		// The server stopped during the call and may have run the tool: reconnect for the next
-		// call, but do not retry this one.
 		slog.Warn("MCP server stopped during a call, reconnecting", "server", t.conn.config.Name)
 
 		if _, reconnectErr := t.conn.reconnect(ctx, session); reconnectErr != nil {

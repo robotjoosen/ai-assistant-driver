@@ -19,13 +19,10 @@ import (
 
 const deviceWait = 5 * time.Second
 
-// fakeDevice is an ESPHome native API server on loopback. It answers Hello and hands every
-// accepted connection to the test.
 type fakeDevice struct {
 	listener net.Listener
 	conns    chan *deviceConn
-	// flaky is how many of the next connections drop the moment the client finishes connecting.
-	flaky atomic.Int32
+	flaky    atomic.Int32
 }
 
 type deviceConn struct {
@@ -100,8 +97,6 @@ func (dc *deviceConn) serve() {
 			continue
 		}
 
-		// SubscribeStates is the last thing Connect sends, so the drop lands just before the
-		// client subscribes to the voice assistant.
 		if _, ok := msg.(*api.SubscribeStatesRequest); ok && dc.flaky {
 			if err := dc.reset(); err != nil {
 				slog.Error("fake device: resetting flaky connection", "error", err)
@@ -130,7 +125,6 @@ func (d *fakeDevice) next(t *testing.T) *deviceConn {
 	}
 }
 
-// waitFor reads what the client sent until a message of the same type as want arrives.
 func (dc *deviceConn) waitFor(t *testing.T, want proto.Message) {
 	t.Helper()
 
@@ -150,7 +144,6 @@ func (dc *deviceConn) waitFor(t *testing.T, want proto.Message) {
 	}
 }
 
-// reset drops the connection with a TCP RST, the way a device that reboots disappears.
 func (dc *deviceConn) reset() error {
 	if tcp, ok := dc.conn.(*net.TCPConn); ok {
 		if err := tcp.SetLinger(0); err != nil {
@@ -173,8 +166,6 @@ func (dc *deviceConn) mustReset(t *testing.T) {
 	}
 }
 
-// startSubscribedClient connects a client to device, subscribes it and starts its reconnection
-// handler. It returns the client and the device side of the first connection.
 func startSubscribedClient(t *testing.T, device *fakeDevice) (*Client, *deviceConn) {
 	t.Helper()
 
@@ -238,8 +229,6 @@ func (c *ESPHomeClient) isClosed() bool {
 	return c.closed
 }
 
-// The device asks to disconnect, sends a burst of state, and closes the socket. The client must
-// reconnect, keep handling messages on the new connection and close the old one.
 func TestClient_ReconnectsAfterDeviceDisconnects(t *testing.T) {
 	device := newFakeDevice(t)
 	client, first := startSubscribedClient(t, device)
@@ -271,8 +260,6 @@ func TestClient_ReconnectsAfterDeviceDisconnects(t *testing.T) {
 	waitUntil(t, "the old connection is closed", old.isClosed)
 }
 
-// A connection that drops right after connecting can make the re-subscribe fail. The handler
-// must keep going and reconnect again instead of giving up.
 func TestClient_KeepsReconnectingWhenResubscribeFails(t *testing.T) {
 	device := newFakeDevice(t)
 	_, first := startSubscribedClient(t, device)
@@ -288,7 +275,6 @@ func TestClient_KeepsReconnectingWhenResubscribeFails(t *testing.T) {
 	device.next(t).waitFor(t, &api.SubscribeVoiceAssistantRequest{})
 }
 
-// Back-to-back commands must reach the device in the order they were sent, also after reconnects.
 func TestClient_CommandsKeepOrderAcrossReconnects(t *testing.T) {
 	device := newFakeDevice(t)
 	client, first := startSubscribedClient(t, device)

@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// newSilentServer accepts requests and never answers them, like a stalled upstream service.
 func newSilentServer(t *testing.T) *httptest.Server {
 	t.Helper()
 
@@ -35,7 +34,6 @@ const forecastReply = `{"latitude":48.85,"longitude":2.35,"timezone":"Europe/Par
 "daily":{"time":[],"temperature_2m_max":[],"temperature_2m_min":[],"weather_code":[],
 "precipitation_sum":[],"sunrise":[],"sunset":[]}}`
 
-// newForecastServer answers like Open-Meteo and records the latitude of each request.
 func newForecastServer(t *testing.T, status int, body string, latitudes *[]string) *httptest.Server {
 	t.Helper()
 
@@ -90,7 +88,6 @@ func TestGetWeather_FailedLocationDetectionIsNotPinned(t *testing.T) {
 	}
 }
 
-// Run with -race: two weather calls at once both fill in the detected location.
 func TestGetWeather_ParallelCallsShareDetection(t *testing.T) {
 	var latitudes []string
 	forecast := newForecastServer(t, http.StatusOK, forecastReply, &latitudes)

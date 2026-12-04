@@ -14,7 +14,6 @@ import (
 	"github.com/robotjoosen/ai-assistant-driver/internal/vad"
 )
 
-// eventTypes reads Wyoming events from conn until it has want of them and returns their types.
 func eventTypes(t *testing.T, conn net.Conn, want int) []string {
 	t.Helper()
 
@@ -123,7 +122,6 @@ func TestSTTTranscriber_ReconnectAfterWriteErrorStartsANewStream(t *testing.T) {
 	}
 }
 
-// fakeSTT accepts one connection and sends the given events, each a type and its JSON data.
 func fakeSTT(t *testing.T, events [][2]string) (host string, port int) {
 	t.Helper()
 
@@ -152,7 +150,6 @@ func fakeSTT(t *testing.T, events [][2]string) (host string, port int) {
 			}
 		}
 
-		// Hold the connection open until the client closes it.
 		if _, err := conn.Read(make([]byte, 1)); err != nil {
 			return
 		}
@@ -191,7 +188,6 @@ func TestSTTTranscriber_RecvSkipsEventsBeforeTheTranscript(t *testing.T) {
 }
 
 func TestSTTTranscriber_RecvReturnsAnErrorEvent(t *testing.T) {
-	// The fake keeps the connection open, so only the error event can end the wait early.
 	host, port := fakeSTT(t, [][2]string{
 		{"error", `{"text":"model failed","code":"engine"}`},
 	})
