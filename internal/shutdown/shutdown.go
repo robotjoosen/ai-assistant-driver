@@ -28,7 +28,6 @@ func New() *Manager {
 	}
 
 	m.funcs = append(m.funcs, stop)
-	m.funcs = append(m.funcs, func() { close(m.done) })
 
 	go func() {
 		<-ctx.Done()
@@ -41,6 +40,7 @@ func New() *Manager {
 			f()
 		}
 		slog.Info("shutdown finished")
+		close(m.done)
 	}()
 
 	return m
@@ -48,5 +48,12 @@ func New() *Manager {
 
 func (m *Manager) Context() context.Context { return m.ctx }
 func (m *Manager) Cancel()                  { m.cancel() }
-func (m *Manager) Add(f func())             { m.funcs = append(m.funcs, f) }
 func (m *Manager) Done() <-chan struct{}    { return m.done }
+
+// Add registers f to run on shutdown, before Done is closed.
+func (m *Manager) Add(f func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.funcs = append(m.funcs, f)
+}

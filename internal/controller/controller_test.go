@@ -29,7 +29,7 @@ func listeningController(t *testing.T, text string, inbox *fakeInbox) (*Controll
 		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
 		Inbox:          inbox,
-		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:    t.TempDir(),
 	}, nil, nil, nil, commands, nil)
 	c.phase = PhaseListening
 
@@ -62,7 +62,7 @@ func TestController_ReplyServesWAVAndSendsTTSEnd(t *testing.T) {
 	c := New(Config{
 		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
-		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:    t.TempDir(),
 	}, nil, nil, nil, commands, nil)
 	c.phase = PhaseThinking
 	c.llmResponse = "hello"
@@ -140,7 +140,7 @@ func TestController_TranscriptionErrorEndsVoiceSession(t *testing.T) {
 		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
 		Inbox:          &fakeInbox{},
-		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:    t.TempDir(),
 	}, nil, nil, nil, commands, nil)
 	c.phase = PhaseListening
 
@@ -151,6 +151,32 @@ func TestController_TranscriptionErrorEndsVoiceSession(t *testing.T) {
 	}
 	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
 		t.Error("no CommandVoiceAssistantEnd emitted after a transcription error")
+	}
+}
+
+func TestController_STTSendErrorEndsVoiceSession(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	transcriber := &fakeTranscriber{sendErr: errors.New("stt down")}
+	c.config.STT = transcriber
+
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{3, 4}})
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted after a send error")
+	}
+	if transcriber.closed != 1 {
+		t.Errorf("transcriber closed %d times, want 1", transcriber.closed)
+	}
+	if transcriber.sends != 1 {
+		t.Errorf("SendAudio called %d times, want 1: the session must end on the first error", transcriber.sends)
+	}
+	if len(inbox.messages) != 0 {
+		t.Error("a failed listen must not reach the agent")
 	}
 }
 
@@ -165,14 +191,6 @@ func TestController_InboxFullReturnsToIdle(t *testing.T) {
 	}
 	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
 		t.Error("no CommandVoiceAssistantEnd emitted")
-	}
-	select {
-	case event := <-c.Errors():
-		if event.Message == "" {
-			t.Error("error event has no message")
-		}
-	default:
-		t.Error("no error event sent")
 	}
 }
 
@@ -195,8 +213,24 @@ func TestController_DeliveredReplyIsSpoken(t *testing.T) {
 	if c.phase != PhaseIdle {
 		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
 	}
-	if c.thinkingTimer != nil {
+	if c.phaseTimer != nil {
 		t.Error("thinking timer still set after reply")
+	}
+}
+
+func TestController_FailedReplySynthesisEndsVoiceSession(t *testing.T) {
+	inbox := &fakeInbox{}
+	c, commands := listeningController(t, "hello", inbox)
+	c.config.TTSSynthesizer = fakeSynthesizer{err: errors.New("piper down")}
+	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
+
+	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
+
+	if !hasCommand(drainCommands(commands), esphome.CommandVoiceAssistantEnd) {
+		t.Error("no CommandVoiceAssistantEnd emitted after reply synthesis failed")
+	}
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
 	}
 }
 
@@ -279,6 +313,38 @@ waitForEnd:
 	if hasCommand(drainCommands(commands), esphome.CommandTTSStart) {
 		t.Error("late reply was spoken")
 	}
+}
+
+func TestController_ListeningWithoutAudioTimesOut(t *testing.T) {
+	commands := make(chan esphome.Command, 16)
+	transcriber := &fakeTranscriber{}
+	c := New(Config{
+		STT:          transcriber,
+		Inbox:        &fakeInbox{},
+		ReplyTimeout: 10 * time.Millisecond,
+	}, nil, nil, nil, commands, nil)
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+	if c.phase != PhaseListening {
+		t.Fatalf("phase = %v, want %v", c.phase, PhaseListening)
+	}
+
+	stop := runController(c)
+	waitForEnd(t, commands)
+	stop()
+
+	if c.phase != PhaseIdle {
+		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
+	}
+	if transcriber.closed != 1 {
+		t.Errorf("transcriber closed %d times, want 1", transcriber.closed)
+	}
+
+	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening})
+	if c.phase != PhaseListening {
+		t.Errorf("phase after the next wake word = %v, want %v", c.phase, PhaseListening)
+	}
+	c.stopPhaseTimer()
 }
 
 func spokenReplyController(t *testing.T, playbackTimeout time.Duration) (*Controller, chan esphome.Command, *fakeWAVServer) {
@@ -454,63 +520,6 @@ func TestController_DeliverHonoursContext(t *testing.T) {
 	}
 }
 
-func TestController_IdleEventWhileThinkingKeepsPendingReply(t *testing.T) {
-	inbox := &fakeInbox{}
-	c, commands := listeningController(t, "hello", inbox)
-	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
-
-	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseIdle})
-
-	if c.phase != PhaseThinking {
-		t.Fatalf("phase after idle event = %v, want %v", c.phase, PhaseThinking)
-	}
-
-	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "hi there"})
-
-	var audioURL string
-	for _, cmd := range drainCommands(commands) {
-		if payload, ok := cmd.Payload.(esphome.TTSEndPayload); ok && cmd.Type == esphome.CommandTTSEnd {
-			audioURL = payload.AudioURL
-		}
-	}
-	if audioURL != "http://x/a.wav" {
-		t.Errorf("TTSEnd AudioURL = %q, want %q", audioURL, "http://x/a.wav")
-	}
-	if c.phase != PhaseIdle {
-		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
-	}
-}
-
-func TestController_ErrorEventWhileThinkingReturnsToIdle(t *testing.T) {
-	inbox := &fakeInbox{}
-	c, commands := listeningController(t, "hello", inbox)
-	c.handleAudioEvent(esphome.AudioEvent{Data: []byte{1, 2}})
-	for len(commands) > 0 {
-		<-commands
-	}
-
-	c.handleVoiceAssistantEvent(esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseError, Error: "boom"})
-
-	if c.phase != PhaseIdle {
-		t.Fatalf("phase after error event = %v, want %v", c.phase, PhaseIdle)
-	}
-	if c.pendingID != "" {
-		t.Errorf("pendingID = %q, want empty", c.pendingID)
-	}
-	if c.thinkingTimer != nil {
-		t.Error("thinking timer still set after error event")
-	}
-
-	c.handleReply(agent.Reply{InReplyTo: inbox.messages[0].ID, Text: "too late"})
-
-	if got := drainCommands(commands); len(got) != 0 {
-		t.Errorf("got %d commands after late reply, want none", len(got))
-	}
-	if c.phase != PhaseIdle {
-		t.Errorf("phase = %v, want %v", c.phase, PhaseIdle)
-	}
-}
-
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -601,7 +610,7 @@ func TestController_NoVoiceTimingWithoutSpokenReply(t *testing.T) {
 		{"stale_reply", func(c *Controller) {
 			c.handleReply(agent.Reply{InReplyTo: "some-other-message", Text: "stale"})
 		}},
-		{"reply_timeout", func(c *Controller) { c.handleThinkingTimeout() }},
+		{"reply_timeout", func(c *Controller) { c.handlePhaseTimeout() }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

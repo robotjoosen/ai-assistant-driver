@@ -15,7 +15,7 @@ func TestController_StatusIsReadableWhileRunning(t *testing.T) {
 		TTSSynthesizer: fakeSynthesizer{audio: testAudio},
 		WAVServer:      &fakeWAVServer{url: "http://x/a.wav"},
 		Inbox:          &fakeInbox{},
-		Conversational: ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:    t.TempDir(),
 	}, events, nil, nil, commands, nil)
 
 	stop := runController(c)
@@ -35,16 +35,14 @@ func TestController_StatusIsReadableWhileRunning(t *testing.T) {
 			case <-done:
 				return
 			default:
-				c.CurrentPhase()
-				c.CurrentTranscript()
-				c.CurrentLLMResponse()
+				c.Volume()
 			}
 		}
 	}()
 
 	for range 200 {
 		events <- esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseListening}
-		events <- esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseIdle}
+		events <- esphome.VoiceAssistantEvent{Phase: esphome.VoiceAssistantPhaseStopped}
 	}
 
 	close(done)

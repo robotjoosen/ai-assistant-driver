@@ -15,22 +15,6 @@ type WAVServer interface {
 	ServeWAV(filePath string) (string, func(), error)
 }
 
-type ReplyPhase struct {
-	synthesizer tts.Synthesizer
-	server      WAVServer
-	commands    chan<- esphome.Command
-	storagePath string
-}
-
-func NewReplyPhase(synthesizer tts.Synthesizer, server WAVServer, commands chan<- esphome.Command, storagePath string) *ReplyPhase {
-	return &ReplyPhase{
-		synthesizer: synthesizer,
-		server:      server,
-		commands:    commands,
-		storagePath: storagePath,
-	}
-}
-
 // SynthesizeToURL synthesizes text, saves it as a WAV file under storagePath and serves it,
 // returning the URL the device can fetch, a cleanup func that removes the served file, and how
 // long the audio plays.
@@ -68,25 +52,28 @@ func SynthesizeToURL(
 	return audioURL, cleanup, audio.Duration(), nil
 }
 
-func (p *ReplyPhase) Run(ctx context.Context, response string) (func(), time.Duration, error) {
-	return p.RunSpoken(ctx, response, response)
-}
-
-// RunSpoken is Run for a reply of which only a part, spoken, is synthesized now. The
-// device shows the whole response. It returns how long the spoken part plays.
-func (p *ReplyPhase) RunSpoken(ctx context.Context, response, spoken string) (func(), time.Duration, error) {
+// SpeakReply synthesizes spoken, which is response or its first part, and hands it to the
+// device between the TTS-start and TTS-end commands. The device shows the whole response. It
+// returns the cleanup for the served file and how long the spoken part plays.
+func SpeakReply(
+	ctx context.Context,
+	synthesizer tts.Synthesizer,
+	server WAVServer,
+	commands chan<- esphome.Command,
+	storagePath, response, spoken string,
+) (func(), time.Duration, error) {
 	slog.Info("reply phase: synthesizing text", "text_length", len(spoken))
 
-	p.commands <- esphome.Command{Type: esphome.CommandTTSStart, Payload: esphome.TTSEndPayload{Text: response}}
+	commands <- esphome.Command{Type: esphome.CommandTTSStart, Payload: esphome.TTSEndPayload{Text: response}}
 
-	audioURL, cleanup, duration, err := SynthesizeToURL(ctx, p.synthesizer, p.server, p.storagePath, spoken)
+	audioURL, cleanup, duration, err := SynthesizeToURL(ctx, synthesizer, server, storagePath, spoken)
 	if err != nil {
 		slog.Error("reply phase: failed to synthesize", "error", err)
-		p.commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
+		commands <- esphome.Command{Type: esphome.CommandTTSEnd, Payload: esphome.TTSEndPayload{Text: response}}
 		return nil, 0, err
 	}
 
-	p.commands <- esphome.Command{
+	commands <- esphome.Command{
 		Type:    esphome.CommandTTSEnd,
 		Payload: esphome.TTSEndPayload{Text: response, AudioURL: audioURL},
 	}

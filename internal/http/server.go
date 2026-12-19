@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/robotjoosen/ai-assistant-driver/internal/controller"
 )
 
 type Server struct {
@@ -21,10 +19,7 @@ type Server struct {
 	port       int
 	files      map[string]string
 	mu         sync.RWMutex
-	started    bool
 	boundIP    string
-	apiKey     string
-	controller *controller.Controller
 }
 
 func NewServer(host string, port int) *Server {
@@ -35,11 +30,9 @@ func NewServer(host string, port int) *Server {
 	}
 }
 
+// Start listens for the device's audio downloads. Call it before the first ServeWAV, whose URL
+// carries the address Start detects.
 func (s *Server) Start() error {
-	if s.started {
-		return nil
-	}
-
 	if s.port == 0 {
 		s.port = 8080
 	}
@@ -74,7 +67,6 @@ func (s *Server) Start() error {
 		}
 	}()
 
-	s.started = true
 	slog.Info("HTTP server started", "url", s.URL())
 
 	return nil
@@ -84,13 +76,6 @@ func (s *Server) newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/api/tts/audio/", s.handleAudio)
-	mux.HandleFunc("/api/status", s.handleStatus)
-	mux.HandleFunc("/api/tts", s.handleTTS)
-	mux.HandleFunc("/api/listen", s.handleListen)
-	mux.HandleFunc("/api/lights", s.handleLights)
-	mux.HandleFunc("/api/volume", s.handleVolume)
-	mux.HandleFunc("/api/volume/up", s.handleVolumeUp)
-	mux.HandleFunc("/api/volume/down", s.handleVolumeDown)
 
 	return mux
 }
@@ -109,23 +94,7 @@ func detectOutboundIP() string {
 	return ip
 }
 
-// SetController attaches the controller after construction: the controller takes this server
-// as its WAV server, so neither can be built first.
-func (s *Server) SetController(ctrl *controller.Controller) {
-	s.controller = ctrl
-}
-
-func (s *Server) SetAPIKey(key string) {
-	s.apiKey = key
-}
-
 func (s *Server) ServeWAV(filePath string) (string, func(), error) {
-	if !s.started {
-		if err := s.Start(); err != nil {
-			return "", nil, fmt.Errorf("failed to start HTTP server: %w", err)
-		}
-	}
-
 	filename := filepath.Base(filePath)
 
 	s.mu.Lock()

@@ -1,27 +1,28 @@
 package openwrt
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
+	"time"
 )
 
-type Client struct {
-	// mu serializes the public methods, which share token; the agent may run two tool calls at once.
-	mu       sync.Mutex
-	baseURL  string
-	username string
-	password string
-	token    string
-	client   *http.Client
+const hostnameLookupTimeout = 2 * time.Second
+
+type lookupAddrFunc func(ctx context.Context, ip string) ([]string, error)
+
+func lookupHostname(ctx context.Context, ip string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, hostnameLookupTimeout)
+	defer cancel()
+
+	return net.DefaultResolver.LookupAddr(ctx, ip)
 }
 
 type Device struct {
@@ -82,461 +83,161 @@ type DHCPLease struct {
 	Expires  string `json:"expires"`
 }
 
-func NewClient(host string, port int, username, password string) *Client {
-	if host == "" {
-		host = detectDefaultGateway()
-	}
-
-	baseURL := fmt.Sprintf("http://%s:%d", host, port)
-
-	return &Client{
-		baseURL:  baseURL,
-		username: username,
-		password: password,
-		client: &http.Client{
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
-	}
-}
-
-func detectDefaultGateway() string {
-	cmd := exec.Command("ip", "route", "show", "default")
-	output, err := cmd.Output()
-	if err != nil {
-		slog.Warn("failed to detect default gateway", "error", err)
-		return "192.168.1.1"
-	}
-
-	parts := strings.Fields(string(output))
-	for i, part := range parts {
-		if part == "via" && i+1 < len(parts) {
-			return parts[i+1]
-		}
-	}
-
-	return "192.168.1.1"
-}
-
-func (c *Client) login() error {
-	authURL := c.baseURL + "/cgi-bin/luci/rpc/auth?method=login"
-
-	type loginRequest struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-
-	reqBody, err := json.Marshal(loginRequest{
-		Username: c.username,
-		Password: c.password,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to marshal login request: %w", err)
-	}
-
-	req, err := http.NewRequest("POST", authURL, strings.NewReader(string(reqBody)))
-	if err != nil {
-		return fmt.Errorf("failed to create login request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return fmt.Errorf("failed to login to router: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return fmt.Errorf("failed to read login response: %w", err)
-	}
-
-	var token string
-	if err := json.Unmarshal(body, &token); err != nil {
-		return fmt.Errorf("failed to parse login response: %w", err)
-	}
-
-	c.token = token
-	return nil
-}
-
-func (c *Client) getDevices() ([]Device, error) {
-	if c.token == "" {
-		if err := c.login(); err != nil {
-			return nil, err
-		}
-	}
-
-	dhcpURL := c.baseURL + "/cgi-bin/luci/rpc/uci?auth=" + c.token + "&method=get&params=[" + `"network"` + "]"
-
-	req, err := http.NewRequest("GET", dhcpURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get devices: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %w", err)
-	}
-
-	devices, err := c.arpLookup()
-	if err != nil {
-		slog.Warn("ARP lookup failed", "error", err)
-	}
-
-	if len(devices) == 0 {
-		slog.Info("no devices found via LuCi, trying ARP table")
-		return c.arpTableLookup()
-	}
-
-	return devices, nil
-}
-
-func (c *Client) arpLookup() ([]Device, error) {
-	cmd := exec.Command("arp", "-a")
-	output, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("failed to run arp command: %w", err)
-	}
-
-	return parseARP(strings.NewReader(string(output))), nil
-}
-
-func (c *Client) arpTableLookup() ([]Device, error) {
+func connectedClients(ctx context.Context) ([]Device, error) {
 	arpFile, err := os.Open("/proc/net/arp")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open /proc/net/arp: %w", err)
 	}
 	defer arpFile.Close()
 
-	return parseARP(arpFile), nil
+	return parseARP(ctx, arpFile, lookupHostname)
 }
 
-func parseARP(r io.Reader) []Device {
-	var devices []Device
-
-	data, _ := io.ReadAll(r)
+// parseARP reads /proc/net/arp, whose first line is a header, and looks up each address's
+// hostname. An address without a PTR record gets no hostname.
+func parseARP(ctx context.Context, r io.Reader, lookup lookupAddrFunc) ([]Device, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ARP table: %w", err)
+	}
 
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	if len(lines) < 2 {
-		return devices
+		return nil, nil
 	}
 
+	var devices []Device
 	for _, line := range lines[1:] {
 		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		if len(fields) < 6 {
 			continue
 		}
 
-		ip := fields[0]
-		mac := fields[3]
-
-		if mac == "00:00:00:00:00:00" || mac == "" {
+		device := Device{IP: fields[0], MAC: fields[3], Interface: fields[5]}
+		if device.MAC == "00:00:00:00:00:00" {
 			continue
 		}
 
-		hostname, _ := net.LookupAddr(ip)
+		names, err := lookup(ctx, device.IP)
+		if err != nil {
+			slog.Debug("no hostname for neighbour", "ip", device.IP, "error", err)
+		} else if len(names) > 0 {
+			device.Hostname = strings.TrimSuffix(names[0], ".")
+		}
 
-		devices = append(devices, Device{
-			IP:       ip,
-			MAC:      mac,
-			Hostname: strings.TrimSuffix(hostname[0], "."),
-		})
+		devices = append(devices, device)
 	}
 
-	return devices
+	return devices, nil
 }
 
-func (c *Client) GetConnectedClients() ([]Device, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.token == "" {
-		if err := c.login(); err != nil {
-			slog.Warn("LuCi login failed, falling back to ARP", "error", err)
-			return c.arpTableLookup()
-		}
+func networkStatus(ctx context.Context) *NetworkStatus {
+	return &NetworkStatus{
+		Interfaces: localInterfaces(ctx),
+		Traffic:    trafficStats(),
+		WiFi:       localWiFiStatus(ctx),
+		DHCPLeases: localDHCPLeases(),
 	}
-
-	return c.getDevices()
 }
 
-func (c *Client) GetNetworkStatus() (*NetworkStatus, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.token == "" {
-		if err := c.login(); err != nil {
-			slog.Warn("LuCi login failed, falling back to local methods", "error", err)
-			return c.getLocalNetworkStatus(), nil
-		}
-	}
-
-	status := &NetworkStatus{
-		Interfaces: c.getLuCiInterfaces(),
-		Traffic:    c.getTrafficStats(),
-		WiFi:       c.getLuCiWiFiStatus(),
-		DHCPLeases: c.getLuCiDHCPLeases(),
-	}
-
-	if len(status.Interfaces) == 0 {
-		status.Interfaces = c.getLocalInterfaces()
-	}
-
-	if len(status.WiFi) == 0 {
-		status.WiFi = c.getLocalWiFiStatus()
-	}
-
-	if len(status.DHCPLeases) == 0 {
-		status.DHCPLeases = c.getLocalDHCPLeases()
-	}
-
-	return status, nil
-}
-
-func (c *Client) getLuCiInterfaces() []InterfaceStatus {
-	interfaces := []InterfaceStatus{}
-
-	networkURL := c.baseURL + "/cgi-bin/luci/rpc/uci?auth=" + c.token + "&method=get_all&params=[" + `"network"` + "]"
-	respBody, err := c.makeRequest(networkURL)
-	if err != nil {
-		slog.Debug("failed to get LuCi interfaces", "error", err)
-		return interfaces
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return interfaces
-	}
-
-	network, ok := result["result"].(map[string]interface{})
-	if !ok {
-		return interfaces
-	}
-
-	for name, value := range network {
-		if !strings.HasPrefix(name, "interface_") {
-			continue
-		}
-
-		ifaceMap, ok := value.(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		iface := InterfaceStatus{
-			Name: strings.TrimPrefix(name, "interface_"),
-			Up:   ifaceMap[".type"] != nil,
-		}
-
-		if ip, ok := ifaceMap["ipaddr"].(string); ok {
-			iface.IP = ip
-		}
-		if mask, ok := ifaceMap["netmask"].(string); ok {
-			iface.Netmask = mask
-		}
-		if gateway, ok := ifaceMap["gateway"].(string); ok {
-			iface.Gateway = gateway
-		}
-
-		interfaces = append(interfaces, iface)
-	}
-
-	return interfaces
-}
-
-func (c *Client) getTrafficStats() []TrafficStats {
-	var stats []TrafficStats
-
+func trafficStats() []TrafficStats {
 	procNetDev, err := os.Open("/proc/net/dev")
 	if err != nil {
 		slog.Debug("failed to open /proc/net/dev", "error", err)
-		return stats
+		return nil
 	}
 	defer procNetDev.Close()
 
-	data, _ := io.ReadAll(procNetDev)
-	lines := strings.Split(string(data), "\n")
-
-	for _, line := range lines[2:] {
-		fields := strings.Fields(line)
-		if len(fields) < 17 {
-			continue
-		}
-
-		name := strings.TrimSuffix(fields[0], ":")
-
-		if name == "lo" || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "docker") {
-			continue
-		}
-
-		rxBytes, _ := strconv.ParseUint(fields[1], 10, 64)
-		rxPackets, _ := strconv.ParseUint(fields[2], 10, 64)
-		rxErrors, _ := strconv.ParseUint(fields[3], 10, 64)
-		txBytes, _ := strconv.ParseUint(fields[9], 10, 64)
-		txPackets, _ := strconv.ParseUint(fields[10], 10, 64)
-		txErrors, _ := strconv.ParseUint(fields[11], 10, 64)
-
-		stats = append(stats, TrafficStats{
-			Interface: name,
-			RxBytes:   rxBytes,
-			TxBytes:   txBytes,
-			RxPackets: rxPackets,
-			TxPackets: txPackets,
-			RxErrors:  rxErrors,
-			TxErrors:  txErrors,
-		})
+	stats, err := parseNetDev(procNetDev)
+	if err != nil {
+		slog.Debug("failed to read /proc/net/dev", "error", err)
 	}
 
 	return stats
 }
 
-func (c *Client) getLuCiWiFiStatus() []WiFiStatus {
-	wifiURL := c.baseURL + "/cgi-bin/luci/rpc/uci?auth=" + c.token + "&method=get_all&params=[" + `"wireless"` + "]"
-	respBody, err := c.makeRequest(wifiURL)
+// parseNetDev reads /proc/net/dev, whose first two lines are a header.
+func parseNetDev(r io.Reader) ([]TrafficStats, error) {
+	data, err := io.ReadAll(r)
 	if err != nil {
-		slog.Debug("failed to get LuCi WiFi", "error", err)
-		return nil
+		return nil, fmt.Errorf("failed to read traffic counters: %w", err)
 	}
 
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil
+	lines := strings.Split(string(data), "\n")
+	if len(lines) < 3 {
+		return nil, nil
 	}
 
-	var wifiStatus []WiFiStatus
-
-	wireless, ok := result["result"].(map[string]interface{})
-	if !ok {
-		return wifiStatus
-	}
-
-	for name, value := range wireless {
-		if !strings.HasPrefix(name, "wifi-iface_") {
+	var stats []TrafficStats
+	for _, line := range lines[2:] {
+		// A counter wider than its column touches the colon ("eth0:123456789"), so cut on it.
+		name, rest, found := strings.Cut(line, ":")
+		name = strings.TrimSpace(name)
+		fields := strings.Fields(rest)
+		if !found || len(fields) < 16 {
 			continue
 		}
 
-		ifaceMap, ok := value.(map[string]interface{})
-		if !ok {
+		if name == "lo" || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "docker") {
 			continue
 		}
 
-		wifi := WiFiStatus{
-			Device: ifaceMap["device"].(string),
+		var counters [16]uint64
+		valid := true
+		for i := range counters {
+			value, err := strconv.ParseUint(fields[i], 10, 64)
+			if err != nil {
+				slog.Debug("skipping unreadable traffic counters", "interface", name, "error", err)
+				valid = false
+				break
+			}
+			counters[i] = value
 		}
-
-		if ssid, ok := ifaceMap["ssid"].(string); ok {
-			wifi.SSID = ssid
-		}
-		if mode, ok := ifaceMap["mode"].(string); ok {
-			wifi.Mode = mode
-		}
-
-		wifiStatus = append(wifiStatus, wifi)
-	}
-
-	return wifiStatus
-}
-
-func (c *Client) getLuCiDHCPLeases() []DHCPLease {
-	dhcpURL := c.baseURL + "/cgi-bin/luci/rpc/uci?auth=" + c.token + "&method=get_all&params=[" + `"dhcp"` + "," + `"@leanase"` + "]"
-	respBody, err := c.makeRequest(dhcpURL)
-	if err != nil {
-		slog.Debug("failed to get LuCi DHCP", "error", err)
-		return nil
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return nil
-	}
-
-	var leases []DHCPLease
-
-	dhcp, ok := result["result"].(map[string]interface{})
-	if !ok {
-		return leases
-	}
-
-	for name, value := range dhcp {
-		if !strings.HasPrefix(name, "host_") {
+		if !valid {
 			continue
 		}
 
-		hostMap, ok := value.(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		lease := DHCPLease{}
-
-		if ip, ok := hostMap["ip"].(string); ok {
-			lease.IP = ip
-		}
-		if mac, ok := hostMap["mac"].(string); ok {
-			lease.MAC = mac
-		}
-		if hostname, ok := hostMap["name"].(string); ok {
-			lease.Hostname = hostname
-		}
-
-		leases = append(leases, lease)
+		stats = append(stats, TrafficStats{
+			Interface: name,
+			RxBytes:   counters[0],
+			RxPackets: counters[1],
+			RxErrors:  counters[2],
+			TxBytes:   counters[8],
+			TxPackets: counters[9],
+			TxErrors:  counters[10],
+		})
 	}
 
-	return leases
+	return stats, nil
 }
 
-func (c *Client) makeRequest(url string) ([]byte, error) {
-	req, err := http.NewRequest("GET", url, nil)
+func localInterfaces(ctx context.Context) []InterfaceStatus {
+	output, err := exec.CommandContext(ctx, "ip", "-j", "addr", "show").Output()
 	if err != nil {
-		return nil, err
-	}
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	return io.ReadAll(resp.Body)
-}
-
-func (c *Client) getLocalNetworkStatus() *NetworkStatus {
-	return &NetworkStatus{
-		Interfaces: c.getLocalInterfaces(),
-		Traffic:    c.getTrafficStats(),
-		WiFi:       c.getLocalWiFiStatus(),
-		DHCPLeases: c.getLocalDHCPLeases(),
-	}
-}
-
-func (c *Client) getLocalInterfaces() []InterfaceStatus {
-	cmd := exec.Command("ip", "-j", "addr", "show")
-	output, err := cmd.Output()
-	if err != nil {
+		slog.Debug("failed to run ip addr", "error", err)
 		return nil
 	}
 
+	return parseIPAddr(output)
+}
+
+// parseIPAddr reads the output of `ip -j addr show`. The top-level address is the link's MAC;
+// the IP addresses are in addr_info. Each interface reports its first IPv4 address.
+func parseIPAddr(output []byte) []InterfaceStatus {
 	var ifaces []struct {
-		Name    string `json:"iface"`
-		Address string `json:"address"`
-		Prefix  int    `json:"prefixlen"`
-		State   string `json:"operstate"`
+		Name     string `json:"ifname"`
+		MAC      string `json:"address"`
+		MTU      int    `json:"mtu"`
+		State    string `json:"operstate"`
+		AddrInfo []struct {
+			Family string `json:"family"`
+			Local  string `json:"local"`
+			Prefix int    `json:"prefixlen"`
+		} `json:"addr_info"`
 	}
 
 	if err := json.Unmarshal(output, &ifaces); err != nil {
+		slog.Debug("failed to parse ip addr output", "error", err)
 		return nil
 	}
 
@@ -546,22 +247,29 @@ func (c *Client) getLocalInterfaces() []InterfaceStatus {
 			continue
 		}
 
-		mask := c.prefixToNetmask(i.Prefix)
+		iface := InterfaceStatus{
+			Name: i.Name,
+			Up:   i.State == "UP",
+			MTU:  i.MTU,
+			MAC:  i.MAC,
+		}
 
-		result = append(result, InterfaceStatus{
-			Name:    i.Name,
-			IP:      i.Address,
-			Netmask: mask,
-			Up:      i.State == "UP",
-		})
+		for _, addr := range i.AddrInfo {
+			if addr.Family == "inet" {
+				iface.IP = addr.Local
+				iface.Netmask = net.IP(net.CIDRMask(addr.Prefix, 32)).String()
+				break
+			}
+		}
+
+		result = append(result, iface)
 	}
 
 	return result
 }
 
-func (c *Client) getLocalWiFiStatus() []WiFiStatus {
-	cmd := exec.Command("iw", "dev")
-	output, err := cmd.Output()
+func localWiFiStatus(ctx context.Context) []WiFiStatus {
+	output, err := exec.CommandContext(ctx, "iw", "dev").Output()
 	if err != nil {
 		return nil
 	}
@@ -590,7 +298,7 @@ func (c *Client) getLocalWiFiStatus() []WiFiStatus {
 	return wifiStatus
 }
 
-func (c *Client) getLocalDHCPLeases() []DHCPLease {
+func localDHCPLeases() []DHCPLease {
 	leaseFiles := []string{"/tmp/dhcp.leases", "/var/lib/dhcp/dhcpd.leases"}
 
 	var leases []DHCPLease
@@ -623,10 +331,4 @@ func (c *Client) getLocalDHCPLeases() []DHCPLease {
 	}
 
 	return leases
-}
-
-func (c *Client) prefixToNetmask(prefix int) string {
-	mask := net.CIDRMask(prefix, 32)
-	ip := net.IP(mask).String()
-	return ip
 }

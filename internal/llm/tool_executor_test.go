@@ -41,6 +41,23 @@ func TestToolExecutor_GetToolsIsSortedByName(t *testing.T) {
 	}
 }
 
+func TestToolExecutor_RegisterKeepsFirstToolWithAName(t *testing.T) {
+	executor := NewToolExecutor()
+
+	native := fakeTool{name: "set_volume", execute: func(context.Context) (string, error) { return "native", nil }}
+	mcpTool := fakeTool{name: "set_volume", execute: func(context.Context) (string, error) { return "mcp", nil }}
+	executor.Register(native, mcpTool)
+
+	result := executor.Execute(context.Background(), ToolCall{ID: "1", Name: "set_volume"})
+	if result.Result != "native" {
+		t.Errorf("Execute() result = %q, want %q", result.Result, "native")
+	}
+
+	if got := len(executor.GetTools()); got != 1 {
+		t.Errorf("GetTools() returned %d tools, want 1", got)
+	}
+}
+
 func TestToolExecutor_ExecuteAllRunsConcurrentlyAndKeepsOrder(t *testing.T) {
 	executor := NewToolExecutor()
 

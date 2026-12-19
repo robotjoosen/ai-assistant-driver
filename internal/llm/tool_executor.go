@@ -20,10 +20,17 @@ func NewToolExecutor() *ToolExecutor {
 	}
 }
 
+// Register adds the tools. When a name is already taken the first tool keeps it, so native
+// tools, registered before MCP tools, cannot be replaced by an MCP tool with the same name.
 func (e *ToolExecutor) Register(tools ...Tool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, tool := range tools {
+		if _, taken := e.tools[tool.Name()]; taken {
+			slog.Warn("tool name already registered, keeping the first", "name", tool.Name())
+			continue
+		}
+
 		e.tools[tool.Name()] = tool
 		slog.Debug("registered tool", "name", tool.Name())
 	}

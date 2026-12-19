@@ -25,5 +25,4 @@ func (a Audio) Duration() time.Duration {
 
 type Synthesizer interface {
 	Synthesize(ctx context.Context, text string) (Audio, error)
-	Close() error
 }

@@ -27,13 +27,3 @@ type ToolResult struct {
 	Result string
 	Error  error
 }
-
-var globalTools = []Tool{}
-
-func RegisterTool(t Tool) {
-	globalTools = append(globalTools, t)
-}
-
-func GetTools() []Tool {
-	return globalTools
-}

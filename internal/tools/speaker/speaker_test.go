@@ -37,6 +37,7 @@ func TestTool_Execute(t *testing.T) {
 		{"pause_is_not_offered", map[string]any{"action": "pause"}, "", "", true},
 		{"action_not_text", map[string]any{"action": float64(2)}, "", "", true},
 		{"no_action", map[string]any{}, "", "", true},
+		{"null_action", map[string]any{"action": nil}, "", "", true},
 	}
 
 	for _, tt := range tests {

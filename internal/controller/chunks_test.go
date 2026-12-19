@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -39,7 +40,7 @@ func chunkedController(t *testing.T, reply string) (*Controller, chan esphome.Co
 		PlaybackTimeout: time.Minute,
 		TTSSynthesizer:  fakeSynthesizer{audio: testAudio},
 		WAVServer:       server,
-		Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:     t.TempDir(),
 	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
 	c.phase = PhaseThinking
 	c.llmResponse = reply
@@ -159,6 +160,19 @@ func TestController_IdleBeforeNextChunkKeepsSessionOpen(t *testing.T) {
 	}
 }
 
+func TestController_IdleBeforePlaybackStartsDoesNotReplaceTheFirstSentence(t *testing.T) {
+	c, commands, _ := chunkedController(t, longReply)
+	takeCommands(commands)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_IDLE"))
+	c.handleChunk(nextChunk(t, c))
+
+	queued := playMediaCommands(takeCommands(commands))
+	if len(queued) != 1 || !queued[0].Enqueue {
+		t.Fatalf("expected the second sentence to be enqueued behind the first, got %+v", queued)
+	}
+}
+
 func TestController_FailedChunkEndsSessionWhenPlayerIsIdle(t *testing.T) {
 	c, commands, server := chunkedController(t, longReply)
 	takeCommands(commands)
@@ -214,7 +228,7 @@ func announcementController(t *testing.T, chunked bool) (*Controller, chan espho
 		PlaybackTimeout: time.Minute,
 		TTSSynthesizer:  fakeSynthesizer{audio: testAudio},
 		WAVServer:       server,
-		Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+		StoragePath:     t.TempDir(),
 	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
 	t.Cleanup(c.endChunks)
 
@@ -307,7 +321,7 @@ func TestController_PlaybackTimeoutWaitsForTheAudioToFinish(t *testing.T) {
 				PlaybackTimeout: margin,
 				TTSSynthesizer:  fakeSynthesizer{audio: tt.audio},
 				WAVServer:       &syncWAVServer{},
-				Conversational:  ConversationalConfig{StoragePath: t.TempDir()},
+				StoragePath:     t.TempDir(),
 			}, nil, nil, nil, make(chan esphome.Command, 8), func() uint32 { return testMediaPlayerKey })
 
 			c.startAnnouncement("Hello there.")
@@ -324,5 +338,88 @@ func TestController_PlaybackTimeoutWaitsForTheAudioToFinish(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestController_ChunkedPlaybackTimeoutCountsAllQueuedAudio(t *testing.T) {
+	const (
+		chunkAudio = 300 * time.Millisecond
+		margin     = 50 * time.Millisecond
+	)
+
+	audio := tts.Audio{PCM: make([]byte, 22050*2*3/10), SampleRate: 22050, BitDepth: 16, Channels: 1}
+	reply := longReply + " The day after that the sun returns and the wind turns round to the south east."
+
+	commands := make(chan esphome.Command, 32)
+	c := New(Config{
+		ChunkedTTS:      true,
+		PlaybackTimeout: margin,
+		TTSSynthesizer:  fakeSynthesizer{audio: audio},
+		WAVServer:       &syncWAVServer{},
+		StoragePath:     t.TempDir(),
+	}, nil, nil, nil, commands, func() uint32 { return testMediaPlayerKey })
+	c.phase = PhaseThinking
+	c.llmResponse = reply
+
+	started := time.Now()
+	c.handleReplyStart()
+	t.Cleanup(c.endChunks)
+	t.Cleanup(c.stopPlaybackTimer)
+
+	c.handleMediaPlayerEvent(mediaState("MEDIA_PLAYER_STATE_PLAYING"))
+	for range 2 {
+		c.handleChunk(nextChunk(t, c))
+	}
+
+	if got := len(playMediaCommands(takeCommands(commands))); got != 2 {
+		t.Fatalf("%d chunks queued, want 2", got)
+	}
+
+	earliest := started.Add(3*chunkAudio + margin)
+	select {
+	case <-c.playbackTimer.C:
+		if fired := time.Now(); fired.Before(earliest) {
+			t.Errorf("the timeout fired %v after the reply started, before the queued audio ended (%v)",
+				fired.Sub(started), earliest.Sub(started))
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the timeout never fired")
+	}
+}
+
+type cancellingSynthesizer struct {
+	cancel func()
+	calls  atomic.Int32
+}
+
+func (s *cancellingSynthesizer) Synthesize(_ context.Context, _ string) (tts.Audio, error) {
+	if s.calls.Add(1) == 1 {
+		s.cancel()
+	}
+
+	return testAudio, nil
+}
+
+func (s *cancellingSynthesizer) Close() error { return nil }
+
+func TestController_CancelledChunksStopSynthesizing(t *testing.T) {
+	// Without the check, the loop's select picks the buffered send or ctx.Done() at random, so one
+	// run would miss the bug half the time. Twenty runs miss it about once in a million.
+	for run := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		synthesizer := &cancellingSynthesizer{cancel: cancel}
+		c := New(Config{
+			ChunkedTTS:     true,
+			TTSSynthesizer: synthesizer,
+			WAVServer:      &syncWAVServer{},
+			StoragePath:    t.TempDir(),
+		}, nil, nil, nil, make(chan esphome.Command, 1), func() uint32 { return testMediaPlayerKey })
+
+		c.synthesizeChunks(ctx, c.chunkToken, []string{"one.", "two.", "three.", "four.", "five."})
+
+		if got := synthesizer.calls.Load(); got != 1 {
+			t.Fatalf("run %d: synthesized %d chunks after the cancel, want 1 (the one in flight)",
+				run, got)
+		}
 	}
 }

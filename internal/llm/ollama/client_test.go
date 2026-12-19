@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -321,3 +322,112 @@ func TestClient_SendsThinkAndKeepAliveOnlyWhenSet(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+type schemaTool struct {
+	params map[string]any
+}
+
+func (s schemaTool) Name() string               { return "schema_tool" }
+func (s schemaTool) Description() string        { return "a tool" }
+func (s schemaTool) Parameters() map[string]any { return s.params }
+
+func (s schemaTool) Execute(context.Context, map[string]any) (string, error) {
+	return "", nil
+}
+
+func TestConvertTools_LeavesOutUnsupportedSchema(t *testing.T) {
+	odd := schemaTool{params: map[string]any{"properties": map[string]any{"anything": true}}}
+	good := schemaTool{params: map[string]any{}}
+
+	got := convertTools([]llm.Tool{odd, good})
+	if len(got) != 1 {
+		t.Fatalf("convertTools() returned %d tools, want 1", len(got))
+	}
+}
+
+func TestChat_SendsToolSchemaIntact(t *testing.T) {
+	nested := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"tags": map[string]any{
+				"type": "array", "description": "Tags", "items": map[string]any{"type": "string"},
+			},
+			"note": map[string]any{"type": []any{"string", "null"}},
+			"target": map[string]any{
+				"anyOf": []any{map[string]any{"type": "string"}, map[string]any{"type": "integer"}},
+			},
+			"filter": map[string]any{
+				"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}},
+			},
+		},
+		"required": []string{"tags"},
+	}
+
+	tests := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{
+			name:   "nested_mcp_schema",
+			params: nested,
+			want: `{"type":"object","properties":{` +
+				`"tags":{"type":"array","description":"Tags","items":{"type":"string"}},` +
+				`"note":{"type":["string","null"]},` +
+				`"target":{"anyOf":[{"type":"string"},{"type":"integer"}]},` +
+				`"filter":{"type":"object","properties":{"name":{"type":"string"}}}},` +
+				`"required":["tags"]}`,
+		},
+		{name: "no_parameters", params: nil, want: `{"type":"object","properties":{}}`},
+		{name: "empty_parameters", params: map[string]any{}, want: `{"type":"object","properties":{}}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var body struct {
+				Tools []struct {
+					Function struct {
+						Parameters json.RawMessage `json:"parameters"`
+					} `json:"function"`
+				} `json:"tools"`
+			}
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decoding request: %v", err)
+				}
+
+				if _, err := w.Write([]byte(chatReply)); err != nil {
+					t.Errorf("writing reply: %v", err)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := NewClient(Config{URL: server.URL, Model: "m"})
+			if err != nil {
+				t.Fatalf("NewClient() error = %v", err)
+			}
+
+			tools := []llm.Tool{schemaTool{params: tt.params}}
+			if _, _, err := client.Chat(context.Background(), "hello", "", tools); err != nil {
+				t.Fatalf("Chat() error = %v", err)
+			}
+
+			if len(body.Tools) != 1 {
+				t.Fatalf("sent %d tools, want 1", len(body.Tools))
+			}
+
+			var got, want any
+			if err := json.Unmarshal(body.Tools[0].Function.Parameters, &got); err != nil {
+				t.Fatalf("decoding sent parameters: %v", err)
+			}
+			if err := json.Unmarshal([]byte(tt.want), &want); err != nil {
+				t.Fatalf("decoding want: %v", err)
+			}
+
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("parameters = %s, want %s", body.Tools[0].Function.Parameters, tt.want)
+			}
+		})
+	}
+}

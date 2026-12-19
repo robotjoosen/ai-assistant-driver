@@ -2,6 +2,7 @@ package phases
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"testing"
@@ -31,7 +32,7 @@ func (f *fakeWAVServer) ServeWAV(filePath string) (string, func(), error) {
 	return "http://example.test/reply.wav", func() {}, nil
 }
 
-func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
+func TestSpeakReply_UsesSynthesizerSampleRate(t *testing.T) {
 	synthesizer := fakeSynthesizer{audio: tts.Audio{
 		PCM:        make([]byte, 4800),
 		SampleRate: 24000,
@@ -40,26 +41,27 @@ func TestReplyPhase_UsesSynthesizerSampleRate(t *testing.T) {
 	}}
 	server := &fakeWAVServer{}
 	commands := make(chan esphome.Command, 4)
-	phase := NewReplyPhase(synthesizer, server, commands, t.TempDir())
-
-	cleanup, duration, err := phase.Run(context.Background(), "hello")
+	cleanup, duration, err := SpeakReply(context.Background(), synthesizer, server, commands, t.TempDir(), "hello", "hello")
 	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+		t.Fatalf("SpeakReply() error = %v", err)
 	}
 	defer cleanup()
 
-	info, err := os.Stat(server.path)
+	wav, err := os.ReadFile(server.path)
 	if err != nil {
-		t.Fatalf("stat served WAV: %v", err)
+		t.Fatalf("read served WAV: %v", err)
 	}
 
 	if want := 100 * time.Millisecond; duration != want {
 		t.Errorf("duration = %v, want %v", duration, want)
 	}
 
-	const wantSize = 44 + 1600*2
-	if diff := info.Size() - wantSize; diff < -4 || diff > 4 {
-		t.Errorf("WAV size = %d, want %d +/- 4", info.Size(), wantSize)
+	if len(wav) != 44+4800 {
+		t.Errorf("WAV size = %d, want %d: the PCM is written as synthesized", len(wav), 44+4800)
+	}
+
+	if rate := binary.LittleEndian.Uint32(wav[24:28]); rate != 24000 {
+		t.Errorf("WAV sample rate = %d, want the synthesizer's 24000", rate)
 	}
 }
 

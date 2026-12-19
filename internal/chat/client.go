@@ -94,6 +94,9 @@ func RunClient(ctx context.Context, socketPath string, in io.Reader, out io.Writ
 					frame = *command
 				}
 				if err := encoder.Encode(frame); err != nil {
+					serverErr := <-serverDone
+					serverDone <- serverErr
+
 					return fmt.Errorf("sending %s: %w", frame.Kind, err)
 				}
 			}
